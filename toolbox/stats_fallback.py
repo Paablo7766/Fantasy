@@ -20,8 +20,9 @@ from __future__ import annotations
 import csv
 import io
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from toolbox.understat import (
     load_understat,
@@ -34,6 +35,8 @@ FOTMOB_LEAGUE_ID = 87  # LaLiga
 FOTMOB_LEAGUE_URL = f"https://www.fotmob.com/api/data/leagues?id={FOTMOB_LEAGUE_ID}"
 FOTMOB_STAT_URL = "https://data.fotmob.com/stats/{league}/season/{season}/{stat}.json"
 FOOTBALL_DATA_URL = "https://football-data.co.uk/mmz4281/{code}/SP1.csv"
+FOOTBALL_DATA_FIXTURES_URL = "https://football-data.co.uk/fixtures.csv"
+_LONDRES = ZoneInfo("Europe/London")
 FOTMOB_TO_UNDERSTAT = round(1 / 0.861, 4)
 _STATS = ("expected_goals", "expected_assists", "total_att_assist")
 _SEASON_IN_URL = re.compile(r"/season/(\d+)/")
@@ -189,10 +192,46 @@ def build_backup_payload(league: Any, stats: dict[str, Any], csv_text: str) -> d
     return {"players": fotmob_players(stats), "teams": teams, "dates": dates}
 
 
+def football_data_fixtures(text: str) -> list[dict[str, Any]]:
+    """Próximos partidos de LaLiga de ``fixtures.csv``, con el formato de ``dates`` de Understat.
+
+    football-data da la hora en horario de Londres: se pasa a UTC.
+    """
+    rows: list[dict[str, Any]] = []
+    for row in csv.DictReader(io.StringIO(text.lstrip("﻿"))):
+        if (row.get("Div") or "").strip() != "SP1":
+            continue
+        home, away = (row.get("HomeTeam") or "").strip(), (row.get("AwayTeam") or "").strip()
+        try:
+            local = datetime.strptime(f"{row.get('Date')} {row.get('Time') or ''}".strip(), "%d/%m/%Y %H:%M")
+        except ValueError:
+            continue
+        if not home or not away:
+            continue
+        kickoff = local.replace(tzinfo=_LONDRES).astimezone(timezone.utc)
+        rows.append(
+            {
+                "isResult": False,
+                "h": {"title": FOOTBALL_DATA_TITLES.get(home, home)},
+                "a": {"title": FOOTBALL_DATA_TITLES.get(away, away)},
+                "datetime": kickoff.isoformat(),
+            }
+        )
+    return rows
+
+
 def load_stats_backup(client: Any, *, ttl: float, fresh: bool, now: datetime | None = None):
-    """Mismo resultado que ``load_understat`` a partir de FotMob + football-data."""
+    """Mismo resultado que ``load_understat`` a partir de FotMob + football-data.
+
+    Si FotMob falla (desde el 2-dic pide autenticación: HTTP 401) no hay xG por
+    jugador, pero football-data sigue dando fuerzas de equipo y el calendario
+    con hora (``fixtures.csv``): sin él no hay saque, rival ni foto previa.
+    """
     sources: list[str] = []
-    league, _cached = client.get_json(FOTMOB_LEAGUE_URL, ttl=ttl, fresh=fresh)
+    try:
+        league, _cached = client.get_json(FOTMOB_LEAGUE_URL, ttl=ttl, fresh=fresh)
+    except Exception:  # noqa: BLE001 — sin FotMob quedan las fuerzas y el calendario de football-data
+        league = None
     season = fotmob_season_id(league)
     stats: dict[str, Any] = {}
     if season:
@@ -211,6 +250,13 @@ def load_stats_backup(client: Any, *, ttl: float, fresh: bool, now: datetime | N
     except Exception:  # noqa: BLE001 — sin xG por partido quedan los jugadores y el calendario
         csv_text = ""
     payload = build_backup_payload(league, stats, csv_text)
+    if not any(row.get("isResult") is False for row in payload["dates"]):
+        try:
+            fixtures_text, _ = client.get_text(FOOTBALL_DATA_FIXTURES_URL, ttl=ttl, fresh=fresh)
+            payload["dates"].extend(football_data_fixtures(fixtures_text))
+            sources.append("football-data-calendario")
+        except Exception:  # noqa: BLE001 — sin calendario, sin saque: se ve en «fixtures»
+            pass
     players, strengths, dates = parse_understat_payload(payload)
     for player in players:
         player["source"] = "fotmob"
@@ -236,6 +282,15 @@ def load_understat_with_fallback(client: Any, *, ttl: float, fresh: bool, season
     except Exception as exc:  # noqa: BLE001 — sin respaldo se devuelve lo de Understat tal cual
         return players, fixtures, strengths, rolling, {**status, "error": f"{reason}; respaldo falló: {exc}"}
     if not b_players:
+        if b_fixtures and not fixtures:
+            # Sin xG por jugador, pero con saque, rival y fuerzas de equipo.
+            return players, b_fixtures, b_strengths or strengths, b_rolling or rolling, {
+                **status,
+                **b_status,
+                "ok": False,
+                "count": len(players),
+                "error": f"{reason}; respaldo sin xG por jugador: calendario y fuerzas de {b_status['source']}",
+            }
         return players, fixtures, strengths, rolling, {**status, "error": f"{reason}; respaldo sin jugadores"}
     return b_players, b_fixtures or fixtures, b_strengths or strengths, b_rolling or rolling, {
         "ok": True,

@@ -136,3 +136,47 @@ def test_understat_is_used_when_it_works() -> None:
 
 def test_backup_hosts_are_allowed() -> None:
     assert {"www.fotmob.com", "data.fotmob.com", "football-data.co.uk"} <= EXTERNAL_HOSTS
+
+
+FIXTURES_CSV = (
+    "﻿Div,Date,Time,HomeTeam,AwayTeam,Referee,B365H\n"
+    "E0,06/12/2026,15:00,Arsenal,Chelsea,,2.1\n"
+    "SP1,06/12/2026,15:15,Ath Bilbao,Real Madrid,,3.4\n"
+    "SP1,07/12/2026,20:00,Sevilla,Malaga,,2.0\n"
+)
+
+
+def test_fixtures_csv_pasa_de_londres_a_utc() -> None:
+    from toolbox.stats_fallback import football_data_fixtures
+
+    rows = football_data_fixtures(FIXTURES_CSV)
+    assert [(r["h"]["title"], r["a"]["title"]) for r in rows] == [("Athletic Club", "Real Madrid"), ("Sevilla", "Málaga")]
+    assert rows[0]["datetime"] == "2026-12-06T15:15:00+00:00"  # invierno: Londres = UTC
+    verano = football_data_fixtures("Div,Date,Time,HomeTeam,AwayTeam\nSP1,15/08/2027,20:00,Betis,Celta\n")
+    assert verano[0]["datetime"] == "2027-08-15T19:00:00+00:00"
+
+
+class _FotmobCaido(_FakeClient):
+    def get_text(self, url: str, *, ttl: float, fresh: bool):
+        if url.endswith("/fixtures.csv"):
+            return FIXTURES_CSV, False
+        return super().get_text(url, ttl=ttl, fresh=fresh)
+
+    def get_json(self, url: str, *, ttl: float, fresh: bool):
+        raise ExternalHttpError("La fuente ha denegado la petición (HTTP 401).")
+
+
+def test_sin_fotmob_queda_el_calendario_de_football_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    import toolbox.stats_fallback as module
+
+    real_next = module.next_fixtures
+    ahora = datetime(2026, 12, 5, 22, tzinfo=timezone.utc)
+    monkeypatch.setattr(module, "next_fixtures", lambda dates, strengths, now=None: real_next(dates, strengths, now=ahora))
+    players, fixtures, strengths, _rolling, status = load_understat_with_fallback(
+        _FotmobCaido("<html>We will come back soon</html>"), ttl=0, fresh=True
+    )
+    assert players == [] and status["ok"] is False
+    assert "sin xG por jugador" in status["error"]
+    assert fixtures["real madrid"].kickoff == "2026-12-06T15:15:00+00:00"
+    assert fixtures["real madrid"].opponent == "Athletic Club"
+    assert strengths["real madrid"].matches == 2
