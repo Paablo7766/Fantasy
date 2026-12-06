@@ -115,7 +115,7 @@ def test_falls_back_when_understat_is_down(monkeypatch: pytest.MonkeyPatch) -> N
     players, fixtures, strengths, rolling, status = load_understat_with_fallback(
         _FakeClient("<html>We will come back soon</html>"), ttl=0, fresh=True
     )
-    assert status["ok"] is True and status["source"] == "fotmob+football-data"
+    assert status["ok"] is True and status["source"].startswith("fotmob+football-data")
     assert "Understat caído" in status["error"]
     assert {p["source"] for p in players} == {"fotmob"}
     assert fixtures["real madrid"].opponent == "Athletic Club"
@@ -180,3 +180,28 @@ def test_sin_fotmob_queda_el_calendario_de_football_data(monkeypatch: pytest.Mon
     assert fixtures["real madrid"].kickoff == "2026-12-06T15:15:00+00:00"
     assert fixtures["real madrid"].opponent == "Athletic Club"
     assert strengths["real madrid"].matches == 2
+
+
+def test_club_que_ya_jugo_recibe_su_partido_de_la_jornada_siguiente() -> None:
+    """fixtures.csv solo trae la semana: sin openfootball, Espanyol (jugó el viernes) no tenía próximo partido."""
+    from toolbox.engine.strategy_layer import proximo_cierre
+    from toolbox.stats_fallback import _completar_con_openfootball
+    from toolbox.understat import next_fixtures
+
+    ahora = datetime(2026, 12, 6, 12, 20, tzinfo=timezone.utc)
+    semana = [
+        ("Deportivo Alavés", "Espanyol", "2026-12-04T20:00:00+00:00"),
+        ("Barcelona", "Celta Vigo", "2026-12-05T20:00:00+00:00"),
+        ("Osasuna", "Elche", "2026-12-06T13:00:00+00:00"),
+        ("Sevilla", "Málaga", "2026-12-07T20:00:00+00:00"),
+    ]
+    dates = [{"isResult": False, "h": {"title": h}, "a": {"title": a}, "datetime": k} for h, a, k in semana]
+    assert _completar_con_openfootball(dates, now=ahora) > 0
+    fx = next_fixtures(dates, {}, now=ahora)
+    # J16 nominal domingo 13 → viernes 11 a las 21:00 de Madrid; rival con el nombre corto del resto.
+    assert fx["espanyol"].kickoff == "2026-12-11T20:00:00+00:00"
+    assert fx["espanyol"].opponent == "Celta Vigo"
+    assert fx["osasuna"].kickoff == "2026-12-06T13:00:00+00:00"
+    trends = {"players": [{"club": club, "fixture": {"kickoff": f.kickoff}} for club, f in fx.items()]}
+    # La jornada ya empezó: el once que aún se puede tocar es el de la J16, no el partido de hoy.
+    assert proximo_cierre(trends, ahora) == datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)

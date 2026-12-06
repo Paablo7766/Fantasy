@@ -20,7 +20,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -220,6 +220,104 @@ def football_data_fixtures(text: str) -> list[dict[str, Any]]:
     return rows
 
 
+_MADRID = ZoneInfo("Europe/Madrid")
+_MESES = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), start=1)}
+_FECHA_OF = re.compile(r"^\s+(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+([A-Z][a-z]{2})\s+(\d{1,2})(?:\s+(\d{4}))?\s*$")
+_JORNADA_OF = re.compile(r"Matchday\s+(\d+)", re.IGNORECASE)
+_HORA_OF = re.compile(r"^\s*(\d{1,2}):(\d{2})\s+")
+_MARCADOR_OF = re.compile(r"\s+\d+\s*-\s*\d+.*$")
+
+
+def openfootball_fixtures(text: str, *, now: datetime, after_matchday: int = 0) -> list[dict[str, Any]]:
+    """Partidos futuros del calendario de openfootball, con el formato de ``dates``.
+
+    ``fixtures.csv`` solo trae lo que queda de la semana: un club que ya jugó la
+    jornada se quedaba sin próximo partido y la app no sabía que la jornada había
+    empezado (cuenta atrás al partido de hoy, sin «jornada en juego»). Las jornadas
+    por jugar solo traen un domingo nominal sin hora: el saque se estima el viernes
+    anterior a las 21:00 de Madrid, el inicio más temprano habitual (así la cuenta
+    atrás del cierre nunca llega tarde). Solo jornadas posteriores a ``after_matchday``.
+    """
+    from toolbox.understat import normalize_club
+
+    rows: list[dict[str, Any]] = []
+    jornada: int | None = None
+    year: int | None = None
+    fecha: datetime | None = None
+    for raw in text.splitlines():
+        cabecera = _JORNADA_OF.search(raw)
+        if cabecera:
+            jornada = int(cabecera.group(1))
+            continue
+        dia = _FECHA_OF.match(raw)
+        if dia:
+            if dia.group(4):
+                year = int(dia.group(4))
+            elif year is not None and fecha is not None and _MESES[dia.group(2)] < fecha.month:
+                year += 1
+            if year is None:
+                continue
+            fecha = datetime(year, _MESES[dia.group(2)], int(dia.group(3)))
+            continue
+        if jornada is None or fecha is None or " v " not in raw or jornada <= after_matchday:
+            continue
+        hora = _HORA_OF.match(raw)
+        if hora:
+            local = fecha.replace(hour=int(hora.group(1)), minute=int(hora.group(2)))
+        elif fecha.weekday() == 6:
+            local = (fecha - timedelta(days=2)).replace(hour=21)
+        else:
+            local = fecha.replace(hour=21)
+        kickoff = local.replace(tzinfo=_MADRID).astimezone(timezone.utc)
+        if kickoff < now:
+            continue
+        home, away = (part.strip() for part in _MARCADOR_OF.sub("", _HORA_OF.sub("", raw)).split(" v ", 1))
+        if not normalize_club(home) or not normalize_club(away):
+            continue
+        rows.append(
+            {
+                "isResult": False,
+                "h": {"title": home},
+                "a": {"title": away},
+                "datetime": kickoff.isoformat(),
+                "round": jornada,
+                "estimado": not hora,
+            }
+        )
+    return rows
+
+
+def _completar_con_openfootball(dates: list[dict[str, Any]], *, now: datetime) -> int:
+    """Añade a ``dates`` las jornadas de openfootball posteriores a la que ya trae el calendario."""
+    from toolbox.understat import normalize_club, parse_openfootball_matchdays, ruta_calendario_openfootball
+
+    try:
+        text = ruta_calendario_openfootball().read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    jornadas = parse_openfootball_matchdays(text)
+    actual = 0
+    titulos: dict[str, str] = {}
+    for row in dates:
+        for lado in ("h", "a"):
+            titulo = (row.get(lado) or {}).get("title")
+            if isinstance(titulo, str) and titulo:
+                titulos.setdefault(normalize_club(titulo), titulo)
+        if row.get("isResult") is not False:
+            continue
+        home = normalize_club((row.get("h") or {}).get("title") or "")
+        away = normalize_club((row.get("a") or {}).get("title") or "")
+        actual = max(actual, jornadas.get((home, away), 0))
+    nuevos = openfootball_fixtures(text, now=now, after_matchday=actual)
+    # Mismo nombre que el resto del calendario (rival y escudo): «Celta Vigo», no «RC Celta de Vigo».
+    for row in nuevos:
+        for lado in ("h", "a"):
+            titulo = row[lado]["title"]
+            row[lado]["title"] = titulos.get(normalize_club(titulo), titulo)
+    dates.extend(nuevos)
+    return len(nuevos)
+
+
 def load_stats_backup(client: Any, *, ttl: float, fresh: bool, now: datetime | None = None):
     """Mismo resultado que ``load_understat`` a partir de FotMob + football-data.
 
@@ -257,6 +355,8 @@ def load_stats_backup(client: Any, *, ttl: float, fresh: bool, now: datetime | N
             sources.append("football-data-calendario")
         except Exception:  # noqa: BLE001 — sin calendario, sin saque: se ve en «fixtures»
             pass
+    if _completar_con_openfootball(payload["dates"], now=now or datetime.now(timezone.utc)):
+        sources.append("openfootball")
     players, strengths, dates = parse_understat_payload(payload)
     for player in players:
         player["source"] = "fotmob"
