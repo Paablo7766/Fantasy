@@ -521,7 +521,7 @@ class Phase3Test(unittest.TestCase):
                     "position": "DEL",
                     "sale_price": 10,
                     "leading_bid": None,
-                    "listing_expires_at": "2026-12-01T18:00:00+00:00",
+                    "listing_expires_at": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
                     "seller_team_id": "9",
                 }
             ],
