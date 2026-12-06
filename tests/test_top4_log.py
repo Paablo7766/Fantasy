@@ -41,6 +41,15 @@ class Log(unittest.TestCase):
         r = freeze_forecast(race(), rounds(), kickoff=KICK, photo_at="2026-11-20T10:00:00+00:00", now=late, conn=self.db)
         self.assertFalse(r["wrote"])
 
+    def test_no_reescribe_con_la_jornada_empezada(self):
+        """Cierre ya en la jornada siguiente pero sin premios de ésta: un acta de la 13 lo frena."""
+        r = freeze_forecast(
+            race(), rounds(), kickoff=KICK, photo_at="2026-11-12T10:00:00+00:00", now=NOW, conn=self.db,
+            jornadas_con_actas={12, 13},
+        )
+        self.assertFalse(r["wrote"])
+        self.assertEqual(r["reason"], "jornada ya empezada")
+
     def test_evaluar_compares_with_actual(self):
         freeze_forecast(race(), rounds(), kickoff=KICK, photo_at="2026-11-12T10:00:00+00:00", now=NOW, conn=self.db)
         real = rounds()

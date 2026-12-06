@@ -60,6 +60,7 @@ def freeze_forecast(
     now: datetime | None = None,
     conn: sqlite3.Connection | None = None,
     season: str = SEASON,
+    jornadas_con_actas: set[int] | None = None,
 ) -> dict[str, Any]:
     """Guarda la previsión de la próxima jornada si su primer saque no ha llegado.
 
@@ -75,6 +76,12 @@ def freeze_forecast(
     if not rounds:
         return {"wrote": False, "reason": "sin jornadas jugadas: no se sabe qué número toca"}
     jornada = max(rounds) + 1
+    # Con la jornada empezada la hora de cierre ya apunta a la siguiente (el once que
+    # aún se puede tocar), pero los premios de ésta no han llegado: sin esto se
+    # reescribía su previsión con fotos de mitad de jornada (fuga). Un acta de la
+    # jornada basta para saber que empezó, sea cual sea el calendario.
+    if jornadas_con_actas and jornada in jornadas_con_actas:
+        return {"wrote": False, "reason": "jornada ya empezada", "jornada": jornada}
     forecast = build_top4(race, rounds)
     if not forecast.get("ok"):
         return {"wrote": False, "reason": forecast.get("reason", "sin simulación"), "jornada": jornada}

@@ -264,6 +264,23 @@ def _refresh_status_finish(*, ok: bool, error: Any = None) -> None:
                 threading.Thread(target=_prewarm_readers, name="home-prewarm", daemon=True).start()
 
 
+def _jornadas_con_actas() -> set[int]:
+    """Jornadas con algún acta de jugador: ya empezaron aunque no tengan premios."""
+    from toolbox.player_history import actas_en_cache
+
+    try:
+        actas = actas_en_cache()
+    except Exception:  # noqa: BLE001 — sin actas, solo queda la hora de cierre
+        return set()
+    return {
+        int(week)
+        for datos in actas.values()
+        if isinstance(datos, dict)
+        for week in (datos.get("weeks") or {})
+        if str(week).isdigit()
+    }
+
+
 def _prewarm_readers() -> None:
     """Calienta las lecturas pesadas de Inicio. El top 4 va primero: es la más lenta."""
     for reader in (api_top4, api_trends, api_optimize, api_squads, api_needs):
@@ -4214,6 +4231,7 @@ def _plan_document(board: dict[str, Any]) -> dict[str, Any]:
             rounds,
             kickoff=document.get("kickoff") or document.get("matchday_start"),
             photo_at=board.get("dashboard_at"),
+            jornadas_con_actas=_jornadas_con_actas(),
         )
     except Exception:  # noqa: BLE001 - la capa de top 4 nunca tumba el plan
         logger.warning("Capa de top 4 sin calcular", exc_info=True)
