@@ -40,6 +40,8 @@ ABONO_JORNADA_EUR = 100_000
 MINUTOS_PARTIDO = 115
 #: Hueco entre bloques de partidos que separa una jornada de la siguiente.
 HUECO_ENTRE_JORNADAS = timedelta(hours=36)
+# Partido ya terminado que cuenta como «ya jugó» de esta jornada (vie 21:00 -> dom 14:00 = 41 h).
+JUGADO_ANTES_BLOQUE = timedelta(hours=72)
 #: Puntos desde los que un jugador "explota".
 UMBRAL_EXPLOSION = 10.0
 
@@ -275,10 +277,14 @@ def construir_jornada_en_juego(
 
     # La jornada está en curso si algún jugador ya la jugó (su próximo partido
     # está más allá del bloque) y aún queda algún partido por terminar en él.
+    # Con el calendario de respaldo (solo la ronda actual) el club que ya jugó no tiene
+    # «siguiente partido»: su saque es pasado. Cuenta si cae pocas horas antes del bloque.
     ya_jugaron = sum(
         1
         for row in indice.values()
-        if (k := _kickoff(row)) is not None and fin_bloque is not None and k > fin_bloque
+        if (k := _kickoff(row)) is not None
+        and fin_bloque is not None
+        and (k > fin_bloque or (k < now - timedelta(minutes=MINUTOS_PARTIDO) and inicio_bloque - k <= JUGADO_ANTES_BLOQUE))
     )
     if ya_jugaron < 2:
         return inactiva

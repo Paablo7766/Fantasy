@@ -65,3 +65,16 @@ def test_el_en_vivo_recupera_el_partido_de_la_j12():
     assert vista["fixture"]["kickoff"] == J12_HOY
     assert vista["own_calendar"][0]["opponent"] == "Levante"
     assert jugadores[0]["own_expected_points"] == 6.5  # la vista no toca al original
+
+
+def test_saque_pasado_de_respaldo_cuenta_como_ya_jugo_sin_correr_a_nadie():
+    # fixtures.csv solo trae la ronda actual: Sevilla y Athletic jugaron el viernes y no tienen «siguiente».
+    viernes = "2026-11-06T20:00:00+00:00"
+    jugadores = [
+        {"player_id": "x", "club": "Celta", "own_calendar": [_celda(J12_HOY, "Levante")]},
+        {"player_id": "y", "club": "Sevilla FC", "own_calendar": [_celda(viernes, "Betis")]},
+        {"player_id": "z", "club": "Athletic Club", "own_calendar": [_celda(viernes, "Espanyol")]},
+    ]
+    # Con una sola celda no hay «siguiente jornada» a la que correr: no se toca nada.
+    assert promover_jornada_bloqueada(jugadores, now=AHORA) == 0
+    assert jugadores[0]["own_calendar"][0]["opponent"] == "Levante"

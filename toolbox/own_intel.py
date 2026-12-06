@@ -1521,6 +1521,10 @@ def apply_own_intel(
 
 #: Hueco entre bloques de partidos que separa una jornada de la siguiente.
 _HUECO_JORNADAS_H = 36.0
+# Un partido ya terminado cuenta como «ya jugó» de esta jornada si el bloque pendiente
+# empieza como mucho 72 h después (vie 21:00 -> dom 14:00 son 41 h). Con el calendario
+# de respaldo (fixtures.csv, solo la ronda actual) un club que ya jugó no tiene «siguiente».
+_JUGADO_ANTES_BLOQUE_H = 72.0
 
 
 def _saque(player: dict[str, Any]) -> datetime | None:
@@ -1575,7 +1579,12 @@ def promover_jornada_bloqueada(players: list[dict[str, Any]], *, now: datetime |
         if (k - fin_bloque).total_seconds() / 3600.0 > _HUECO_JORNADAS_H:
             break
         fin_bloque = k
-    ya_jugaron = sum(1 for saque in por_club.values() if saque > fin_bloque)
+    ya_jugaron = sum(
+        1
+        for saque in por_club.values()
+        if saque > fin_bloque
+        or (saque < momento - timedelta(hours=2) and (futuros[0] - saque).total_seconds() / 3600.0 <= _JUGADO_ANTES_BLOQUE_H)
+    )
     if ya_jugaron < 2:
         return 0
     corridos = 0

@@ -133,3 +133,25 @@ def test_inicio_y_fin_de_bloque_toleran_horas_sueltas():
     squads, trends = _tablero(kicks, [JUGADO] * 11)
     live = construir_jornada_en_juego(squads, trends, {}, now=AHORA, jornada=12)
     assert live["activa"] is True and live["propio"]["jugadores_en_juego"] == 6
+
+
+# Calendario de respaldo (fixtures.csv): solo la ronda actual, así que el club que
+# ya jugó tiene el saque PASADO y ningún «siguiente partido».
+VIERNES_JUGADO = "2026-11-06T20:00:00+00:00"  # 40 h antes del bloque pendiente
+HACE_UNA_SEMANA = "2026-11-01T20:00:00+00:00"
+
+
+def test_calendario_de_respaldo_con_saque_pasado_activa_la_jornada():
+    kicks = [VIERNES_JUGADO] * 3 + [HOY] * 8
+    squads, trends = _tablero(kicks, [VIERNES_JUGADO] * 3 + [HOY] * 8)
+    actas = _actas({"a0": (8.0, 90.0), "a1": (0.0, 90.0), "a2": (11.0, 90.0)})
+    live = construir_jornada_en_juego(squads, trends, actas, now=AHORA)
+    assert live["activa"] is True
+    assert live["propio"]["jugadores_jugados"] == 3 and live["propio"]["jugadores_pendientes"] == 8
+
+
+def test_saque_pasado_de_hace_una_semana_no_activa_la_jornada():
+    # Entre semana: lo último que se jugó es de la ronda anterior, no de esta.
+    kicks = [HACE_UNA_SEMANA] * 3 + [HOY] * 8
+    squads, trends = _tablero(kicks, [HACE_UNA_SEMANA] * 3 + [HOY] * 8)
+    assert construir_jornada_en_juego(squads, trends, {}, now=AHORA, jornada=12)["activa"] is False
