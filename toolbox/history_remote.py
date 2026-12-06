@@ -42,6 +42,10 @@ TABLES = (
     # Foto previa al primer saque. La última captura anterior al cierre manda;
     # el que escribe ya no guarda nada después de ese saque.
     "pre_lock_snapshots",
+    # Titularidad por fuente (FF/AF/final) cada día: sin subirla, Render la
+    # perdía en cada despliegue y desde el 15-nov no se podía medir. ~165
+    # filas al día, unos 5 kB comprimidos.
+    "player_signal_log",
 )
 # Ediciones congeladas: la primera guardada manda, nunca se reescribe.
 KEEP_FIRST = {"previa_snapshots"}

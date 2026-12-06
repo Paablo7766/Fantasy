@@ -66,3 +66,17 @@ def test_upcoming_matches_drop_the_following_jornada() -> None:
     now = datetime(2026, 11, 6, 22, tzinfo=timezone.utc)
     keys = [m["match_key"] for m in upcoming_matches(trends, None, now=now)]
     assert keys == ["celta|levante"]
+
+
+def test_la_titularidad_diaria_viaja_con_el_historico() -> None:
+    from toolbox.signal_log import _SCHEMA
+
+    render = sqlite3.connect(":memory:")
+    render.execute(_SCHEMA)
+    render.execute(
+        "insert into player_signal_log (player_id, day, stored_at, p_titular_ff, p_titular_af, p_titular_final)"
+        " values ('7', '2026-12-05', 10, 0.8, 0.7, 0.75)"
+    )
+    pc = sqlite3.connect(":memory:")
+    assert history_remote.merge_into(pc, history_remote._dump(render)) == 1
+    assert pc.execute("select p_titular_final from player_signal_log").fetchone() == (0.75,)
