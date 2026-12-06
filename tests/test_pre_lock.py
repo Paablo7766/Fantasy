@@ -49,3 +49,29 @@ def test_rewrites_until_kickoff_and_then_refuses(tmp_path) -> None:
     closed = freeze_pre_lock(_players(), _odds(), now=DESPUES, conn=conn, lock=lock)
     assert closed["wrote"] is False
     assert leer(13, conn=conn)["payload"]["players"][0]["p_titular"] == 0.4
+
+
+def test_sin_cuotas_el_cierre_sale_del_calendario_de_los_jugadores() -> None:
+    from toolbox.pre_lock import cierre_desde_calendario, cierre_proximo
+
+    jornadas = {("athletic", "real madrid"): 15, ("sevilla", "malaga"): 15, ("real madrid", "osasuna"): 16}
+    players = [
+        {"club": "Real Madrid", "fixture": {"opponent": "Athletic Club", "home": False, "kickoff": "2026-12-06T15:15:00+00:00"}},
+        {"club": "Sevilla FC", "fixture": {"opponent": "Málaga", "home": True, "kickoff": "2026-12-07T20:00:00+00:00"}},
+        {"club": "Sevilla FC", "fixture": None},
+    ]
+    ahora = datetime(2026, 12, 5, 9, tzinfo=timezone.utc)
+    assert cierre_proximo({}, ahora, jornadas=jornadas) is None
+    assert cierre_desde_calendario(players, ahora, jornadas=jornadas) == (15, datetime(2026, 12, 6, 15, 15, tzinfo=timezone.utc))
+    # Con la jornada empezada (el Athletic-Madrid ya se jugó) no hay cierre.
+    players[0]["fixture"] = {"opponent": "C.A. Osasuna", "home": True, "kickoff": "2026-12-13T20:00:00+00:00"}
+    assert cierre_desde_calendario(players, datetime(2026, 12, 6, 18, tzinfo=timezone.utc), jornadas=jornadas) is None
+
+
+def test_una_foto_con_el_cierre_pasado_no_se_pisa() -> None:
+    conn = sqlite3.connect(":memory:")
+    assert freeze_pre_lock(_players(), _odds(), now=ANTES, conn=conn, lock=(13, KICKOFF))["wrote"]
+    tarde = (13, datetime(2026, 11, 22, 17, 30, tzinfo=timezone.utc))
+    foto = freeze_pre_lock(_players(), _odds(), now=DESPUES, conn=conn, lock=tarde)
+    assert not foto["wrote"] and foto["reason"] == "jornada ya cerrada"
+    assert leer(13, conn=conn)["kickoff"] == "2026-11-20T20:00:00+00:00"

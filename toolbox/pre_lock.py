@@ -62,6 +62,15 @@ def _jornadas() -> dict[tuple[str, str], int]:
     return folded
 
 
+def _partidos_de(jornada: int) -> int:
+    """Partidos de la jornada en el calendario de openfootball."""
+    try:
+        text = (cache_root() / "laliga_2026_27.txt").read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    return sum(1 for numero in parse_openfootball_matchdays(text).values() if numero == jornada)
+
+
 def _kickoff(bundle: dict[str, Any]) -> datetime | None:
     raw = bundle.get("kickoff")
     if not isinstance(raw, str) or not raw.strip():
@@ -104,6 +113,48 @@ def cierre_proximo(
         return None
     jornada = min(por_jornada, key=lambda j: por_jornada[j])
     return jornada, por_jornada[jornada]
+
+
+def cierre_desde_calendario(
+    players: list[dict[str, Any]] | None,
+    now: datetime,
+    *,
+    jornadas: dict[tuple[str, str], int] | None = None,
+) -> tuple[int, datetime] | None:
+    """Lo mismo que :func:`cierre_proximo`, con el ``fixture`` de cada jugador.
+
+    Para cuando no hay cuotas reales (en Render faltan las claves): sin esto la
+    foto previa al cierre no se guardaba nunca.
+    """
+    from toolbox.scrapers import match_odds_key
+
+    partidos: dict[str, dict[str, Any]] = {}
+    for player in players or []:
+        fixture = player.get("fixture") if isinstance(player, dict) else None
+        club = player.get("club") if isinstance(player, dict) else None
+        if not isinstance(fixture, dict) or not isinstance(club, str) or not isinstance(fixture.get("opponent"), str):
+            continue
+        local, visita = (club, fixture["opponent"]) if fixture.get("home") else (fixture["opponent"], club)
+        partidos.setdefault(match_odds_key(local, visita), {"kickoff": fixture.get("kickoff"), "source": "calendario"})
+    table = jornadas if jornadas is not None else _jornadas()
+    cierre = cierre_proximo(partidos, now, jornadas=table)
+    if cierre is None:
+        return None
+    # Con la jornada empezada, lo que queda también es «futuro»: solo vale si
+    # todos sus partidos están aún por jugar (un adelantado deja sin foto).
+    jornada = cierre[0]
+    claves = {clave for clave, numero in table.items() if numero == jornada}
+    # ``_jornadas`` guarda cada partido con dos claves (alias de cuotas y club
+    # normalizado): el total sale del calendario sin duplicar.
+    total = _partidos_de(jornada) if jornadas is None else len({frozenset(clave) for clave in claves})
+    momento = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    pendientes = set()
+    for clave, bundle in partidos.items():
+        local, _, visita = clave.partition("|")
+        cuando = _kickoff(bundle)
+        if (local, visita) in claves and cuando is not None and cuando > momento:
+            pendientes.add(frozenset((local, visita)))
+    return cierre if total and len(pendientes) >= total else None
 
 
 def _num(value: Any) -> float | None:
@@ -288,7 +339,9 @@ def freeze_pre_lock(
     moment = now or datetime.now(timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    cierre = lock if lock is not None else cierre_proximo(match_odds, moment)
+    cierre = lock if lock is not None else (
+        cierre_proximo(match_odds, moment) or cierre_desde_calendario(players, moment)
+    )
     if cierre is None:
         return {"wrote": False, "reason": "sin partido pendiente con jornada"}
     jornada, kickoff = cierre
@@ -303,11 +356,14 @@ def freeze_pre_lock(
     try:
         ensure_schema(db)
         previous = db.execute(
-            f"select stored_at from {TABLE} where season = ? and jornada = ?",
+            f"select stored_at, kickoff from {TABLE} where season = ? and jornada = ?",
             (season, jornada),
         ).fetchone()
         if previous is not None and float(previous[0]) >= stamp:
             return {"wrote": False, "reason": "ya hay una foto igual o más nueva", "jornada": jornada}
+        if previous is not None and previous[1] and (_kickoff({"kickoff": previous[1]}) or kickoff) <= moment:
+            # La foto guardada ya tenía su cierre en el pasado: es la buena.
+            return {"wrote": False, "reason": "jornada ya cerrada", "jornada": jornada}
         db.execute(
             f"""
             insert into {TABLE} (season, jornada, kickoff, stored_at, payload)
