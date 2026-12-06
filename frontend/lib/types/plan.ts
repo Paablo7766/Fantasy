@@ -74,6 +74,8 @@ export type PlanClockEvent = {
   local_time?: string;
   local_clock?: string;
   timezone?: string;
+  /** Hora estimada: el calendario de respaldo no trae la hora real de esa jornada. */
+  estimado?: boolean;
   manager_name?: string | null;
   player_id?: string | null;
   name?: string | null;

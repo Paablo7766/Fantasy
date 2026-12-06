@@ -1645,6 +1645,7 @@ def _stamp_fixture(form: dict[str, Any], fixture: Any | None) -> dict[str, Any] 
         "opponent_id": fixture.opponent_id,
         "home": fixture.home,
         "kickoff": fixture.kickoff,
+        "kickoff_estimado": getattr(fixture, "estimado", False),
         "fdr": fixture.fdr,
         "opponent_xga": fixture.opponent_xga,
         "opponent_xg": fixture.opponent_xg,

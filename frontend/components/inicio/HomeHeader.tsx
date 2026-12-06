@@ -199,10 +199,10 @@ export function HomeHeader({ plan, squads, loading }: { plan: PlanPayload | null
           ) : null}
 
           {target && timeText ? (
-            <p className="ini-cta" data-urgent={urgent ? "true" : undefined} role="timer" data-ui="home-countdown" title={eventTitle(target)}>
+            <p className="ini-cta" data-urgent={urgent ? "true" : undefined} role="timer" data-ui="home-countdown" title={target.estimado ? `${eventTitle(target)} · hora estimada, aún sin horario oficial` : eventTitle(target)}>
               <span className="ini-live" aria-hidden="true" />
               <span className="ini-cta__label">{target.kind === "inicio_jornada" ? "Inicio de jornada" : eventTitle(target)}</span>
-              <span className="ini-cta__time">{timeText}</span>
+              <span className="ini-cta__time">{target.estimado ? `≈ ${timeText}` : timeText}</span>
             </p>
           ) : null}
 

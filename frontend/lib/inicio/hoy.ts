@@ -71,8 +71,9 @@ function localLabel(event: PlanClockEvent): string {
   const time = event.local_time || event.local_clock?.slice(0, 5) || "";
   if (!date && !time) return "sin hora";
   const [, month, day] = date.split("-");
-  if (!day) return time || "sin hora";
-  return `${Number(day)}/${month} · ${time}`;
+  const approx = event.estimado ? " (aprox.)" : "";
+  if (!day) return time ? `${time}${approx}` : "sin hora";
+  return `${Number(day)}/${month} · ${time}${approx}`;
 }
 
 /**

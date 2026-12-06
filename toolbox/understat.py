@@ -70,6 +70,8 @@ class FixtureInfo:
     # cada club los lleva; con ellos el modelo propio proyecta J2-J4 sin
     # depender del calendario de AnalíticaFantasy.
     siguientes: tuple["FixtureInfo", ...] = ()
+    # Saque estimado (calendario sin hora: openfootball). La app lo marca «aprox.».
+    estimado: bool = False
 
 
 def understat_season() -> str:
@@ -501,6 +503,7 @@ def next_fixtures(
                     fdr=fdr,
                     opponent_xga=round(opponent_xga, 4) if opponent_xga is not None else None,
                     opponent_xg=round(opponent_xg, 4) if opponent_xg is not None else None,
+                    estimado=row.get("estimado") is True,
                 )
             )
     return {

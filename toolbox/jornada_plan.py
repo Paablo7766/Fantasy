@@ -158,6 +158,25 @@ def next_lock(trends: dict[str, Any] | None, *, now: datetime) -> str | None:
     return matchday_start(trends, now=now)
 
 
+def kickoff_estimado(trends: dict[str, Any] | None, moment: datetime | None) -> bool:
+    """¿El saque ``moment`` es una estimación (calendario sin hora)?
+
+    Con Understat caído las jornadas siguientes salen de openfootball, que solo da
+    un domingo nominal: el saque se estima y la app lo marca «aprox.».
+    """
+    if moment is None or not isinstance(trends, dict):
+        return False
+    for player in trends.get("players") if isinstance(trends.get("players"), list) else []:
+        if not isinstance(player, dict):
+            continue
+        fixture = player.get("fixture") if isinstance(player.get("fixture"), dict) else {}
+        calendar = player.get("own_calendar") if isinstance(player.get("own_calendar"), list) else []
+        for item in (fixture, *(c for c in calendar if isinstance(c, dict))):
+            if item.get("kickoff_estimado") is True and _parse_iso(item.get("kickoff")) == moment:
+                return True
+    return False
+
+
 def _player_label(row: dict[str, Any]) -> str:
     name = row.get("nickname") or row.get("name") or row.get("player_id") or "jugador"
     return str(name)
@@ -305,14 +324,18 @@ def build_clock(
     close_clock = None
     kick_moment = _parse_iso(kickoff)
     if kick_moment is not None:
+        estimado = kickoff_estimado(trends, kick_moment)
         clock = _clock(kick_moment)
-        events.append({"kind": "inicio_jornada", "label": "Inicio de jornada · se bloquea tu once", **clock})
+        events.append(
+            {"kind": "inicio_jornada", "label": "Inicio de jornada · se bloquea tu once", "estimado": estimado, **clock}
+        )
         close = kick_moment - timedelta(hours=24)
         close_clock = _clock(close)
         events.append(
             {
                 "kind": "clausulazo_cierra",
                 "label": "Cierre del mercado de clausulazos",
+                "estimado": estimado,
                 **close_clock,
             }
         )

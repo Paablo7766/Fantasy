@@ -830,6 +830,7 @@ def build_team_calendar_cell(
         "p_cs_for": round(projection.p_cs_home if fixture.home else projection.p_cs_away, 4),
         "market_weight": w_mkt,
         "kickoff": fixture.kickoff,
+        "kickoff_estimado": getattr(fixture, "estimado", False),
         "team_name": team_name,
     }
 
@@ -1352,6 +1353,7 @@ def apply_own_intel(
                     # Peso de las cuotas en los goles esperados (None = sin cuotas).
                     "market_weight": celda.get("market_weight"),
                     "kickoff": celda.get("kickoff"),
+                    "kickoff_estimado": celda.get("kickoff_estimado") is True,
                 }
                 for celda in celdas
             ]

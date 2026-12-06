@@ -205,3 +205,25 @@ def test_club_que_ya_jugo_recibe_su_partido_de_la_jornada_siguiente() -> None:
     trends = {"players": [{"club": club, "fixture": {"kickoff": f.kickoff}} for club, f in fx.items()]}
     # La jornada ya empezó: el once que aún se puede tocar es el de la J16, no el partido de hoy.
     assert proximo_cierre(trends, ahora) == datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)
+
+
+def test_reloj_marca_aprox_el_saque_estimado() -> None:
+    from toolbox.jornada_plan import build_clock
+
+    ahora = datetime(2026, 12, 6, 12, 20, tzinfo=timezone.utc)
+    trends = {
+        "players": [
+            {"club": "osasuna", "fixture": {"kickoff": "2026-12-06T13:00:00+00:00"}},
+            {"club": "elche", "fixture": {"kickoff": "2026-12-06T13:00:00+00:00"}},
+            {"club": "espanyol", "fixture": {"kickoff": "2026-12-11T20:00:00+00:00", "kickoff_estimado": True}},
+            {"club": "celta", "fixture": {"kickoff": "2026-12-11T20:00:00+00:00", "kickoff_estimado": True}},
+        ]
+    }
+    events, kickoff, _ = build_clock(trends=trends, squads=None, decisions=[], now=ahora)
+    assert kickoff == "2026-12-11T20:00:00+00:00"
+    inicio = next(e for e in events if e["kind"] == "inicio_jornada")
+    assert inicio["estimado"] is True
+    trends["players"][2]["fixture"]["kickoff_estimado"] = False
+    trends["players"][3]["fixture"]["kickoff_estimado"] = False
+    events, _, _ = build_clock(trends=trends, squads=None, decisions=[], now=ahora)
+    assert next(e for e in events if e["kind"] == "inicio_jornada")["estimado"] is False
