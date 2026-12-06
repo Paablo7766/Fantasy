@@ -45,5 +45,52 @@ class Reparacion(unittest.TestCase):
         self.assertEqual(puntos, 6.0)
 
 
+class SinSaquePropio(unittest.TestCase):
+    """J13–J15: filas sin saque guardadas tras el cierre traían la xP de la jornada siguiente."""
+
+    def _conn(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute(
+            """create table matchday_snapshots (jornada_id text, player_id text, kickoff text, stored_at real,
+               evaluated_at real, actual_points real, expected_points real, ceiling_points real)"""
+        )
+        conn.execute(
+            """create table matchday_snapshot_log (jornada_id text, player_id text, snapshot_day text,
+               expected_points real, ceiling_points real, kickoff text, stored_at real)"""
+        )
+        return conn
+
+    def test_tras_el_cierre_recupera_la_previa_del_registro(self):
+        conn = self._conn()
+        cierre = 1795896000.0  # 2026-11-27T20:00Z
+        conn.execute(
+            "insert into matchday_snapshot_log values ('14','x','2026-11-25',3.2,9.0,'2026-11-28T15:15:00+00:00',?)",
+            (cierre - 2 * 86400,),
+        )
+        # Fila mal etiquetada después del cierre: saque de la J15 en el registro.
+        conn.execute(
+            "insert into matchday_snapshot_log values ('14','x','2026-11-28',4.9,13.0,'2026-12-05T13:00:00+00:00',?)",
+            (cierre + 17 * 3600,),
+        )
+        conn.execute(
+            "insert into matchday_snapshot_log values ('14','y','2026-11-25',2.0,5.0,'2026-11-27T20:00:00+00:00',?)",
+            (cierre - 2 * 86400,),
+        )
+        conn.execute(
+            "insert into matchday_snapshots values ('14','x',null,?,?,10.0,4.9,13.0)",
+            (cierre + 17 * 3600, cierre + 9 * 86400),
+        )
+        resumen = reparar_historico(conn)
+        self.assertEqual(resumen["previas_recuperadas"], 1)
+        self.assertEqual(conn.execute("select expected_points from matchday_snapshots").fetchone()[0], 3.2)
+
+    def test_sin_saque_ni_cierre_no_cuenta(self):
+        conn = self._conn()
+        conn.execute("insert into matchday_snapshots values ('15','z',null,1796000000.0,1796600000.0,4.0,5.0,9.0)")
+        resumen = reparar_historico(conn)
+        self.assertEqual(resumen["previas_anuladas"], 1)
+        self.assertIsNone(conn.execute("select expected_points from matchday_snapshots").fetchone()[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,13 @@ def previa_valida(kickoff: Any, stored_at: Any) -> bool:
     return float(stored_at) < inicio
 
 
+def _antes_de(stored_at: Any, inicio: float) -> bool:
+    """Guardada antes de ``inicio``; sin hora de guardado no se puede afirmar."""
+    if not isinstance(stored_at, (int, float)) or isinstance(stored_at, bool):
+        return False
+    return float(stored_at) < inicio
+
+
 def evaluacion_prematura(kickoff: Any, evaluated_at: Any) -> bool:
     """Puntos apuntados antes de ser definitivos."""
     if not isinstance(evaluated_at, (int, float)) or isinstance(evaluated_at, bool):
@@ -92,6 +99,27 @@ def ultimo_saque_por_jornada(filas: Any) -> dict[str, str]:
     return ultimo
 
 
+def cierre_por_jornada(conn: sqlite3.Connection, tablas: set[str]) -> dict[str, float]:
+    """Primer saque de cada jornada (el cierre de la alineación), en epoch.
+
+    Para las filas sin saque propio. Sale de la tabla y del registro diario. Una
+    fila mal etiquetada lleva el saque de la jornada siguiente, que es posterior,
+    así que el mínimo no se mueve.
+    """
+    pares: list[tuple[Any, Any]] = list(conn.execute("select jornada_id, kickoff from matchday_snapshots"))
+    if "matchday_snapshot_log" in tablas:
+        columnas = {row[1] for row in conn.execute("pragma table_info(matchday_snapshot_log)")}
+        if "kickoff" in columnas:
+            pares += list(conn.execute("select jornada_id, kickoff from matchday_snapshot_log"))
+    cierre: dict[str, float] = {}
+    for jornada, kickoff in pares:
+        momento = epoch_kickoff(kickoff)
+        if momento is not None:
+            clave = str(jornada)
+            cierre[clave] = min(cierre.get(clave, momento), momento)
+    return cierre
+
+
 def reparar_historico(conn: sqlite3.Connection) -> dict[str, int]:
     """Limpia el histórico ya guardado. Idempotente.
 
@@ -110,6 +138,7 @@ def reparar_historico(conn: sqlite3.Connection) -> dict[str, int]:
     prematuras = recuperadas = anuladas = 0
     hay_log = "matchday_snapshot_log" in tablas
     ultimo = ultimo_saque_por_jornada((jornada, kickoff) for jornada, _pid, kickoff, *_resto in filas)
+    cierre = cierre_por_jornada(conn, tablas)
     for jornada, player_id, kickoff, stored_at, evaluated_at, actual, expected in filas:
         propio = kickoff
         if epoch_kickoff(kickoff) is None:
@@ -120,9 +149,15 @@ def reparar_historico(conn: sqlite3.Connection) -> dict[str, int]:
                 (jornada, player_id),
             )
             prematuras += 1
-        if expected is None or previa_valida(propio, stored_at):
-            continue
+        # Sin saque propio manda el cierre de la jornada: tras él, una fila sin
+        # saque suele traer ya la previsión del partido siguiente (la jornada
+        # sale de la última weekNumber publicada + 1). Sin saque ni cierre no
+        # se puede saber si es previa: no cuenta.
         inicio = epoch_kickoff(propio)
+        if inicio is None:
+            inicio = cierre.get(str(jornada))
+        if expected is None or (inicio is not None and _antes_de(stored_at, inicio)):
+            continue
         previa = None
         if hay_log and inicio is not None:
             previa = conn.execute(
