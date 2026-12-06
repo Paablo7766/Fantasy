@@ -106,7 +106,9 @@ def tabla_en_cache() -> dict[str, dict[str, dict[str, float]]]:
     from toolbox.player_history import actas_en_cache
     from toolbox.understat import normalize_club, parse_openfootball_matchdays
 
-    ruta = cache_root() / "laliga_2026_27.txt"
+    from toolbox.understat import ruta_calendario_openfootball
+
+    ruta = ruta_calendario_openfootball()
     try:
         actas = actas_en_cache()
         # La firma de las actas ya la lleva su caché: sumar las jornadas de los

@@ -76,7 +76,7 @@ def test_calendar_fallback_without_model_or_odds(tmp_path, monkeypatch) -> None:
     import toolbox.previa as module
 
     (tmp_path / "laliga_2026_27.txt").write_text("▪ Matchday 12\n  Sun Nov 8\n   FC Barcelona v Sevilla FC\n", encoding="utf-8")
-    monkeypatch.setattr(module, "cache_root", lambda: tmp_path)
+    monkeypatch.setenv("FANTASY_CACHE_DIR", str(tmp_path))
     previa = build_previa(_board(with_calendar=False), now=TUESDAY)
     (match,) = previa["matches"]
     assert match["source"] == "calendario" and match["top"]

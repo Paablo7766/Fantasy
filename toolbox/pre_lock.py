@@ -44,7 +44,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 
 
 def _jornadas() -> dict[tuple[str, str], int]:
-    path = cache_root() / "laliga_2026_27.txt"
+    from toolbox.understat import ruta_calendario_openfootball
+
+    path = ruta_calendario_openfootball()
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -64,8 +66,10 @@ def _jornadas() -> dict[tuple[str, str], int]:
 
 def _partidos_de(jornada: int) -> int:
     """Partidos de la jornada en el calendario de openfootball."""
+    from toolbox.understat import ruta_calendario_openfootball
+
     try:
-        text = (cache_root() / "laliga_2026_27.txt").read_text(encoding="utf-8")
+        text = ruta_calendario_openfootball().read_text(encoding="utf-8")
     except OSError:
         return 0
     return sum(1 for numero in parse_openfootball_matchdays(text).values() if numero == jornada)

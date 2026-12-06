@@ -345,6 +345,25 @@ _KICKOFF = re.compile(r"^\s*\d{1,2}:\d{2}\s+")
 _SCORE = re.compile(r"\s+\d+\s*-\s*\d+.*$")
 
 
+CALENDARIO_OPENFOOTBALL = "laliga_2026_27.txt"
+
+
+def ruta_calendario_openfootball():
+    """Calendario de openfootball: la copia de ``.cache`` si la hay; si no, la del repo.
+
+    ``.cache`` no entra en la imagen de Render: sin la copia de ``toolbox/data``
+    allí no había foto previa, previa por calendario ni rival posicional.
+    """
+    from pathlib import Path
+
+    from toolbox.cache import cache_root
+
+    local = cache_root() / CALENDARIO_OPENFOOTBALL
+    if local.is_file():
+        return local
+    return Path(__file__).resolve().parent / "data" / CALENDARIO_OPENFOOTBALL
+
+
 def parse_openfootball_matchdays(text: str) -> dict[tuple[str, str], int]:
     """``(club local, club visitante)`` normalizados → jornada oficial.
 

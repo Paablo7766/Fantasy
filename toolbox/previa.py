@@ -192,7 +192,9 @@ def _calendar_fixtures(jornada: str | None, clubs: dict[str, str]) -> dict[str, 
     """
     if not jornada:
         return {}
-    path = cache_root() / "laliga_2026_27.txt"
+    from toolbox.understat import ruta_calendario_openfootball
+
+    path = ruta_calendario_openfootball()
     if not path.is_file():
         return {}
     from toolbox.understat import parse_openfootball_matchdays
