@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 from scipy.optimize import brentq, minimize
-from scipy.stats import poisson
+from scipy.special import gammaln, xlogy
 
 from toolbox.matching import canonical_position, normalize_club, normalize_name
 from toolbox.net import ExternalClient, ExternalHttpError
@@ -648,10 +648,19 @@ def devig_power_2way(odds_pair: tuple[float, float]) -> np.ndarray:
     return p_clean / np.sum(p_clean)
 
 
+def poisson_pmf(k: np.ndarray, mu: float) -> np.ndarray:
+    """La misma fórmula que ``scipy.stats.poisson.pmf``, sin cargar scipy.stats.
+
+    scipy.stats son ~170 módulos y ~17 MB que el servidor de Render (512 MB) no
+    tiene de sobra; aquí solo hacía falta esta línea.
+    """
+    return np.exp(xlogy(k, mu) - gammaln(k + 1) - mu)
+
+
 def _dixon_coles_grid(lh: float, la: float, rho: float, max_goals: int = 10) -> np.ndarray:
     goals = np.arange(max_goals)
-    pmf_h = poisson.pmf(goals, lh)
-    pmf_a = poisson.pmf(goals, la)
+    pmf_h = poisson_pmf(goals, lh)
+    pmf_a = poisson_pmf(goals, la)
     grid = np.outer(pmf_h, pmf_a)
 
     grid[0, 0] *= 1.0 - lh * la * rho

@@ -13,7 +13,9 @@ from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize_scalar
-from scipy.stats import norm
+# ndtr es lo mismo que scipy.stats.norm.cdf, sin cargar scipy.stats (~170
+# módulos y ~17 MB que el servidor de Render no tiene de sobra).
+from scipy.special import ndtr as _norm_cdf
 
 from toolbox.analyzer import POSITIONS, candidates_from_squad, index_trends, own_squad
 from toolbox.bidding import URGENCIA_HUECO, URGENCIA_JUSTO, _depth, hidden_auction_count, urgencia_posicional
@@ -531,12 +533,12 @@ def probability_of_winning_bid(
         star_boost = 0.10 * max(0.0, expected_pts - 6.0)
         mu_ji = rv.alpha_aggressiveness + beta_liquidity * liq_term + beta_urgency * urgency_level + star_boost
 
-        cdf_overbid = float(norm.cdf((log_prem_b - mu_ji) / rv.sigma_dispersion))
+        cdf_overbid = float(_norm_cdf((log_prem_b - mu_ji) / rv.sigma_dispersion))
         # Hurdle: con probabilidad ``p_exact`` el rival puja a valor de mercado, sin
         # prima de riesgo; solo el resto sigue la curva de sobrepuja.
-        cdf_exact = float(norm.cdf((premium_b - rv.exact_premium) / EXACT_BID_SMOOTH))
+        cdf_exact = float(_norm_cdf((premium_b - rv.exact_premium) / EXACT_BID_SMOOTH))
         cdf_valuation = rv.p_exact * cdf_exact + (1.0 - rv.p_exact) * cdf_overbid
-        cdf_budget_ceiling = float(norm.cdf((bid_eur - caja) / rv.cash_uncertainty_eur))
+        cdf_budget_ceiling = float(_norm_cdf((bid_eur - caja) / rv.cash_uncertainty_eur))
         f_j = 1.0 - (1.0 - cdf_valuation) * (1.0 - cdf_budget_ceiling)
         p_beat_rival = (1.0 - theta_j) + theta_j * f_j
         p_win_all *= p_beat_rival

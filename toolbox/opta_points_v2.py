@@ -12,7 +12,9 @@ from typing import Any
 
 import numpy as np
 from scipy.special import gammainc
-from scipy.stats import norm
+# ndtr es lo mismo que scipy.stats.norm.cdf, sin cargar scipy.stats (~170
+# módulos y ~17 MB que el servidor de Render no tiene de sobra).
+from scipy.special import ndtr as _norm_cdf
 
 from toolbox.engine.xp2 import prediccion_xp2, prob_titular_portero
 from toolbox.rival_posicional import ajuste_rival_posicional
@@ -85,8 +87,8 @@ def infer_opta_performance_bonus(
         + 0.03 * (duels_won_90 - 4.0)
     )
     sigma_r = 0.42
-    p_exceed_start = 1.0 - norm.cdf((PROBIT_THRESHOLDS - mu_r) / sigma_r)
-    p_exceed_sub = 1.0 - norm.cdf((PROBIT_THRESHOLDS - (mu_r - 0.35)) / sigma_r)
+    p_exceed_start = 1.0 - _norm_cdf((PROBIT_THRESHOLDS - mu_r) / sigma_r)
+    p_exceed_sub = 1.0 - _norm_cdf((PROBIT_THRESHOLDS - (mu_r - 0.35)) / sigma_r)
     e_bonus_start = float(np.sum(p_exceed_start))
     e_bonus_sub = float(np.sum(p_exceed_sub))
     return p_start_eff * e_bonus_start + p_sub_eff * e_bonus_sub
