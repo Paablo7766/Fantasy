@@ -3416,8 +3416,11 @@ def _memory_watch_once(last_saved_mb: int) -> int:
     try:
         memory = memory_status()
         used = memory.get("container_mb") or memory.get("rss_mb")
-        if used is None or used < MEMORY_ALARM_MB:
+        if used is None:
             return last_saved_mb
+        if used < MEMORY_ALARM_MB:
+            # Pasado el episodio, la próxima subida vuelve a dejar marca.
+            return 0
         release_memory()
         if used < last_saved_mb + 25 or not snapshot_remote.enabled():
             return last_saved_mb

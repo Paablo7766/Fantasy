@@ -106,3 +106,4 @@ def test_vigilante_de_memoria_no_hace_nada_por_debajo(monkeypatch):
     monkeypatch.setattr(server, "memory_status", lambda: {"rss_mb": 200, "container_mb": 220, "limit_mb": 512})
     monkeypatch.setattr(server, "release_memory", lambda: (_ for _ in ()).throw(AssertionError("no")))
     assert server._memory_watch_once(0) == 0
+    assert server._memory_watch_once(450) == 0
