@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import hmac
 import json
 import logging
@@ -3173,6 +3174,34 @@ def _data_age(board: dict[str, Any]) -> float | None:
     return round(max(0.0, time.time() - newest), 1)
 
 
+# Pantallas que montan cálculos grandes sobre la foto (picos de 10-45 MB cada una
+# medidos en local; bastante más en Render). Con 0,1 CPU y el GIL, calcular dos o
+# más a la vez no acaba antes: solo suma los picos y lleva el proceso a 512 MB.
+_HEAVY_VIEWS = frozenset(
+    {
+        "api_optimize",
+        "api_trends",
+        "api_squads",
+        "api_plan",
+        "api_data_health",
+        "api_quant_radar",
+        "api_rival_intel",
+        "api_catalog_free_agents",
+        "api_primas",
+        "api_planificador",
+        "api_top4",
+        "api_needs",
+    }
+)
+_HEAVY_GATE = threading.BoundedSemaphore(2)
+# Un cálculo en marcha por pantalla y parámetros: la app reintenta a los 90 s y el
+# primer cálculo seguía vivo, así que la misma pantalla se montaba dos o tres
+# veces en paralelo.
+_VIEW_FLIGHTS: dict[tuple[Any, ...], _Flight] = {}
+_VIEW_FLIGHT_LOCK = threading.Lock()
+VIEW_FLIGHT_WAIT_SECONDS = 300.0
+
+
 def _read_only(view: Any) -> Any:
     """Envuelve un endpoint GET: dentro, cualquier salida a red está prohibida.
 
@@ -3180,12 +3209,56 @@ def _read_only(view: Any) -> Any:
     que corren después de leer la foto (once, flip, ventana de cláusulas). Si
     alguno necesita una fuente que no está en disco, ``net.py`` sirve la copia
     antigua o marca la fuente caída; nunca descarga.
+
+    Además, peticiones iguales simultáneas comparten un único cálculo y las
+    pantallas pesadas no se calculan más de dos a la vez (memoria de Render).
     """
+
+    signature = inspect.signature(view)
+    heavy = view.__name__ in _HEAVY_VIEWS
+
+    def compute(*args: Any, **kwargs: Any) -> Any:
+        with no_network():
+            if not heavy:
+                return view(*args, **kwargs)
+            with _HEAVY_GATE:
+                return view(*args, **kwargs)
 
     @functools.wraps(view)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        with no_network():
-            return view(*args, **kwargs)
+        try:
+            bound = signature.bind(*args, **kwargs)
+            key = (view.__name__, tuple(bound.arguments.items()))
+            hash(key)
+        except TypeError:
+            return compute(*args, **kwargs)
+        with _VIEW_FLIGHT_LOCK:
+            flight = _VIEW_FLIGHTS.get(key)
+            owner = flight is None
+            if owner:
+                flight = _Flight()
+                _VIEW_FLIGHTS[key] = flight
+        assert flight is not None
+        if not owner:
+            # Misma pantalla y mismos parámetros ya en cálculo (un reintento de la
+            # app, el precalentado o dos pestañas): se espera ese resultado.
+            flight.event.wait(VIEW_FLIGHT_WAIT_SECONDS)
+            if flight.error is not None:
+                raise flight.error
+            if flight.event.is_set():
+                return flight.value
+            return compute(*args, **kwargs)
+        try:
+            flight.value = compute(*args, **kwargs)
+            return flight.value
+        except BaseException as exc:
+            flight.error = exc
+            raise
+        finally:
+            with _VIEW_FLIGHT_LOCK:
+                if _VIEW_FLIGHTS.get(key) is flight:
+                    _VIEW_FLIGHTS.pop(key, None)
+            flight.event.set()
 
     return wrapper
 
