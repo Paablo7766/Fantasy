@@ -88,7 +88,22 @@ def _rss_bytes() -> int | None:
     return _proc_status_bytes("VmRSS")
 
 
-def memory_status() -> dict[str, int | None]:
+_ALLOCATOR: str | None = None
+
+
+def _allocator() -> str | None:
+    """«jemalloc» si está cargado (``LD_PRELOAD`` del Dockerfile), «glibc» si no; ``None`` sin ``/proc``."""
+    global _ALLOCATOR
+    if _ALLOCATOR is None:
+        try:
+            with open("/proc/self/maps", encoding="utf-8") as handle:
+                _ALLOCATOR = "jemalloc" if "jemalloc" in handle.read() else "glibc"
+        except OSError:
+            return None
+    return _ALLOCATOR
+
+
+def memory_status() -> dict[str, int | str | None]:
     """Memoria en MB: del proceso y del contenedor (lo que cuenta para el límite de Render)."""
     mb = 1024 * 1024
     used = limit = None
@@ -115,6 +130,7 @@ def memory_status() -> dict[str, int | None]:
         "limit_mb": limit // mb if limit is not None else None,
         "rss_peak_mb": rss_peak // mb if rss_peak is not None else None,
         "container_peak_mb": container_peak // mb if container_peak is not None else None,
+        "allocator": _allocator(),
     }
 
 
