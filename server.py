@@ -3200,6 +3200,8 @@ _HEAVY_GATE = threading.BoundedSemaphore(2)
 _VIEW_FLIGHTS: dict[tuple[Any, ...], _Flight] = {}
 _VIEW_FLIGHT_LOCK = threading.Lock()
 VIEW_FLIGHT_WAIT_SECONDS = 300.0
+# Pantallas calculándose ahora mismo (las ve el vigilante de memoria).
+_ACTIVE_VIEWS: dict[str, int] = {}
 
 
 def _read_only(view: Any) -> Any:
@@ -3218,11 +3220,17 @@ def _read_only(view: Any) -> Any:
     heavy = view.__name__ in _HEAVY_VIEWS
 
     def compute(*args: Any, **kwargs: Any) -> Any:
-        with no_network():
-            if not heavy:
-                return view(*args, **kwargs)
-            with _HEAVY_GATE:
-                return view(*args, **kwargs)
+        with _VIEW_FLIGHT_LOCK:
+            _ACTIVE_VIEWS[view.__name__] = _ACTIVE_VIEWS.get(view.__name__, 0) + 1
+        try:
+            with no_network():
+                if not heavy:
+                    return view(*args, **kwargs)
+                with _HEAVY_GATE:
+                    return view(*args, **kwargs)
+        finally:
+            with _VIEW_FLIGHT_LOCK:
+                _ACTIVE_VIEWS[view.__name__] -= 1
 
     @functools.wraps(view)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -3395,6 +3403,60 @@ def _esperar_descarga_al_apagar() -> None:
         drain_refresh_on_shutdown(_shutdown_drain_seconds())
     except Exception:  # noqa: BLE001 — apagarse nunca debe fallar por esto
         logger.exception("Fallo esperando a la descarga al apagar")
+
+
+MEMORY_WATCH_SECONDS = 10.0
+# Por encima de esto (de 512 MB en Render) se suelta lo retenido y se deja rastro.
+MEMORY_ALARM_MB = 400
+MEMORY_ALARM_KIND = "memory-alarm"
+
+
+def _memory_watch_once(last_saved_mb: int) -> int:
+    """Una vuelta del vigilante. Devuelve el nivel ya guardado. Nunca lanza."""
+    try:
+        memory = memory_status()
+        used = memory.get("container_mb") or memory.get("rss_mb")
+        if used is None or used < MEMORY_ALARM_MB:
+            return last_saved_mb
+        release_memory()
+        if used < last_saved_mb + 25 or not snapshot_remote.enabled():
+            return last_saved_mb
+        with _VIEW_FLIGHT_LOCK:
+            views = sorted(name for name, count in _ACTIVE_VIEWS.items() if count > 0)
+        with _refresh_status_lock:
+            refreshing = _refresh_status.get("running") is True
+            phase = _refresh_status.get("phase")
+        mark = {
+            "boot_id": _BOOT_ID,
+            "at": datetime.now(timezone.utc).isoformat(),
+            "memory": memory,
+            "after_trim": memory_status(),
+            "views": views,
+            "refreshing": refreshing,
+            "phase": phase,
+        }
+        snapshot_remote.save(MEMORY_ALARM_KIND, REFRESH_MARK_LEAGUE, {"saved_unix": time.time(), "value": mark})
+        logger.warning("Memoria alta: %s MB (pantallas %s, descarga %s).", used, views, refreshing)
+        return int(used)
+    except Exception:  # noqa: BLE001 — vigilar no puede tumbar nada
+        return last_saved_mb
+
+
+def _memory_watch_loop() -> None:
+    """Si el contenedor se acerca al límite: ``malloc_trim`` y una marca en Supabase
+    con las pantallas en cálculo y la fase de la descarga. Fuera de una descarga
+    no hay latido, y sin esto una caída por memoria no dejaba ningún rastro."""
+    last_saved = 0
+    while not _draining.is_set():
+        time.sleep(MEMORY_WATCH_SECONDS)
+        last_saved = _memory_watch_once(last_saved)
+
+
+@app.on_event("startup")
+def _arrancar_vigilante_memoria() -> None:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    threading.Thread(target=_memory_watch_loop, name="memory-watch", daemon=True).start()
 
 
 @app.on_event("startup")

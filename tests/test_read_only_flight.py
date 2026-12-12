@@ -84,3 +84,25 @@ def test_pantallas_pesadas_como_mucho_dos_a_la_vez():
         results = list(pool.map(view, ["a", "b", "c", "d", "e"]))
     assert [result["league"] for result in results] == ["a", "b", "c", "d", "e"]
     assert peak == 2
+
+
+def test_vigilante_de_memoria_deja_rastro_y_suelta(monkeypatch):
+    saved = []
+    trims = []
+    monkeypatch.setattr(server, "memory_status", lambda: {"rss_mb": 420, "container_mb": 450, "limit_mb": 512})
+    monkeypatch.setattr(server, "release_memory", lambda: trims.append(1) or True)
+    monkeypatch.setattr(server.snapshot_remote, "enabled", lambda: True)
+    monkeypatch.setattr(server.snapshot_remote, "save", lambda kind, league, env: saved.append((kind, env)) or True)
+    level = server._memory_watch_once(0)
+    assert level == 450 and len(trims) == 1
+    assert saved[0][0] == "memory-alarm"
+    assert "views" in saved[0][1]["value"]
+    # Mismo nivel: suelta otra vez pero no repite la marca.
+    assert server._memory_watch_once(level) == 450
+    assert len(saved) == 1 and len(trims) == 2
+
+
+def test_vigilante_de_memoria_no_hace_nada_por_debajo(monkeypatch):
+    monkeypatch.setattr(server, "memory_status", lambda: {"rss_mb": 200, "container_mb": 220, "limit_mb": 512})
+    monkeypatch.setattr(server, "release_memory", lambda: (_ for _ in ()).throw(AssertionError("no")))
+    assert server._memory_watch_once(0) == 0
