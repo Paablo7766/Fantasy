@@ -13,11 +13,16 @@ FROM python:3.11-slim-bookworm
 
 # Sin .pyc ni salida bufferizada: los logs del refresco (que dura minutos) se
 # ven en `docker compose logs -f` en cuanto se escriben.
+# Un solo hilo de BLAS: el contenedor ve todos los núcleos de la máquina (y
+# OpenBLAS abre un hilo con su búfer por cada uno) aunque Render solo da 0,1 CPU.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     MALLOC_ARENA_MAX=2 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
     PORT=8080
 
 WORKDIR /app
