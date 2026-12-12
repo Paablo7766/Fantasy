@@ -31,8 +31,14 @@ WORKDIR /app
 # jornada y de cláusulas se calcula en Europe/Madrid. El paquete `tzdata` de
 # pip también sirve, pero la imagen de Debian es la fuente canónica.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libatomic1 \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata libatomic1 libjemalloc2 \
     && rm -rf /var/lib/apt/lists/*
+
+# jemalloc en vez del malloc de glibc: en Render el proceso subía de ~180 a ~300 MB
+# tras abrir pantallas y no bajaba (fragmentación). Devuelve al sistema lo libre
+# en ~1 s y con dos arenas, como MALLOC_ARENA_MAX=2.
+ENV LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2 \
+    MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:2
 
 # Dependencias en dos capas: cambiar el código no reinstala nada.
 COPY requirements.txt .
