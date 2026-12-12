@@ -38,6 +38,8 @@ _CGROUP_PAIRS = (
     ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),  # cgroup v2
     ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),  # v1
 )
+# Máximo que ha llegado a usar el contenedor desde que arrancó (v2, luego v1).
+_CGROUP_PEAK_PATHS = ("/sys/fs/cgroup/memory.peak", "/sys/fs/cgroup/memory/memory.max_usage_in_bytes")
 _warned_low_memory = False
 
 
@@ -69,16 +71,21 @@ def _read_int(path: str) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
-def _rss_bytes() -> int | None:
-    """RSS de este proceso (Linux). En Windows no hay ``/proc``: ``None``."""
+def _proc_status_bytes(field: str) -> int | None:
+    """Un campo en kB de ``/proc/self/status`` (Linux). En Windows: ``None``."""
     try:
         with open("/proc/self/status", encoding="utf-8") as handle:
             for line in handle:
-                if line.startswith("VmRSS:"):
+                if line.startswith(field + ":"):
                     return int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
         return None
     return None
+
+
+def _rss_bytes() -> int | None:
+    """RSS de este proceso (Linux). En Windows no hay ``/proc``: ``None``."""
+    return _proc_status_bytes("VmRSS")
 
 
 def memory_status() -> dict[str, int | None]:
@@ -94,10 +101,20 @@ def memory_status() -> dict[str, int | None]:
             limit = None
         break
     rss = _rss_bytes()
+    # Picos desde el arranque: la muestra del latido (cada 15 s) no ve una
+    # subida de pocos segundos, el pico sí. Así una caída deja su techo.
+    rss_peak = _proc_status_bytes("VmHWM")
+    container_peak = None
+    for peak_path in _CGROUP_PEAK_PATHS:
+        container_peak = _read_int(peak_path)
+        if container_peak is not None:
+            break
     return {
         "rss_mb": rss // mb if rss is not None else None,
         "container_mb": used // mb if used is not None else None,
         "limit_mb": limit // mb if limit is not None else None,
+        "rss_peak_mb": rss_peak // mb if rss_peak is not None else None,
+        "container_peak_mb": container_peak // mb if container_peak is not None else None,
     }
 
 
