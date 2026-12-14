@@ -562,8 +562,9 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     const sync = async () => {
       if (document.visibilityState === "hidden") return;
       try {
-        const fresh = await getJson<PlanPayload>(endpoint("/api/plan", league));
-        const live = (fresh?.plan_fichajes as { jornada_en_juego?: unknown } | null | undefined)?.jornada_en_juego;
+        // Endpoint ligero: solo este trozo, sin recalcular el plan entero en Render.
+        const fresh = await getJson<{ jornada_en_juego?: unknown }>(endpoint("/api/plan/en-juego", league));
+        const live = fresh?.jornada_en_juego;
         if (cancelled || live === undefined) return;
         setState((prev) => {
           const plan = prev.plan as (PlanPayload & { plan_fichajes?: Record<string, unknown> | null }) | null;

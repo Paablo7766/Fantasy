@@ -246,6 +246,7 @@ def _refresh_status_finish(*, ok: bool, error: Any = None) -> None:
             # el precalentado monte las de la nueva, para que no convivan.
             with _PHOTO_MEMO_LOCK:
                 _PHOTO_MEMO.clear()
+                _VIEW_MEMO.clear()
         release_memory()
         _refresh_mark_save(finished)
         # Avisa al móvil aunque la app esté cerrada (Web Push); inerte sin claves.
@@ -283,8 +284,8 @@ def _jornadas_con_actas() -> set[int]:
 
 
 def _prewarm_readers() -> None:
-    """Calienta las lecturas pesadas de Inicio. El top 4 va primero: es la más lenta."""
-    for reader in (api_top4, api_trends, api_optimize, api_squads, api_needs):
+    """Calienta las lecturas pesadas de Inicio. El plan va primero: es la más lenta."""
+    for reader in (api_plan, api_top4, api_trends, api_optimize, api_squads, api_needs):
         try:
             reader(None)
         except Exception:  # noqa: BLE001 — calentar es opcional
@@ -3131,6 +3132,85 @@ def _photo_memo(
     return dict(cached)
 
 
+# Pantallas que dependen de la foto **y del reloj** (cierres, saques, ventana de
+# cláusulas): plan, once, plantillas y necesidades. Se recalculaban en cada
+# visita (4-8 s cada una en Render, 33 s el plan en frío) y la app las pide a la
+# vez al abrir. Se guardan por foto y, pasados ``VIEW_MEMO_MAX_AGE_SECONDS``, se
+# sirve lo guardado al instante y se recalcula por detrás para la siguiente
+# visita (el navegador ya guarda el plan y no lo relee con la misma foto).
+VIEW_MEMO_MAX_AGE_SECONDS = 600.0
+_VIEW_MEMO: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_VIEW_MEMO_FLIGHT: dict[tuple[Any, ...], threading.Lock] = {}
+_VIEW_MEMO_REBUILD: set[tuple[Any, ...]] = set()
+
+
+def _view_memo_store(key: tuple[Any, ...], value: Any) -> None:
+    if not isinstance(value, dict) or value.get("ok") is False:
+        return
+    with _PHOTO_MEMO_LOCK:
+        for old in [k for k in _VIEW_MEMO if k[:2] == key[:2] and k != key]:
+            _VIEW_MEMO.pop(old, None)
+        if len(_VIEW_MEMO) >= 16:
+            _VIEW_MEMO.clear()
+        _VIEW_MEMO[key] = (time.monotonic(), value)
+        if len(_VIEW_MEMO_FLIGHT) >= 64:
+            _VIEW_MEMO_FLIGHT.clear()
+
+
+def _view_memo_rebuild(key: tuple[Any, ...], build: Callable[[], Any]) -> None:
+    """Recalcula una pantalla caducada por detrás, sin red y en la cola de las pesadas."""
+    try:
+        with no_network(), _HEAVY_GATE:
+            _view_memo_store(key, build())
+    except Exception:  # noqa: BLE001 — se sigue sirviendo lo guardado
+        logger.warning("No se pudo recalcular %s por detrás", key[0], exc_info=True)
+    finally:
+        with _PHOTO_MEMO_LOCK:
+            _VIEW_MEMO_REBUILD.discard(key)
+
+
+def _view_memo(
+    name: str,
+    league: str | None,
+    board: dict[str, Any],
+    build: Callable[[], Any],
+    *,
+    extra: Any = None,
+) -> Any:
+    """``build()`` guardado por (pantalla, liga, foto, ``extra``); caducado, se renueva por detrás.
+
+    Devuelve una copia superficial: el llamador solo puede añadir campos de
+    primer nivel. Todo lo que modifique listas o dicts anidados va dentro de ``build``.
+    """
+    stamp = board.get("last_updated")
+    if stamp is None or os.environ.get("PYTEST_CURRENT_TEST"):
+        return build()
+    key = (name, _league(league), stamp, extra)
+    with _PHOTO_MEMO_LOCK:
+        entry = _VIEW_MEMO.get(key)
+        if entry is not None:
+            if (
+                time.monotonic() - entry[0] > VIEW_MEMO_MAX_AGE_SECONDS
+                and key not in _VIEW_MEMO_REBUILD
+                and not _draining.is_set()
+            ):
+                _VIEW_MEMO_REBUILD.add(key)
+                threading.Thread(
+                    target=_view_memo_rebuild, args=(key, build), name=f"memo-{name}", daemon=True
+                ).start()
+            return dict(entry[1])
+        flight = _VIEW_MEMO_FLIGHT.setdefault(key, threading.Lock())
+    # Un solo cálculo por clave: el precalentado y la visita no lo repiten a la vez.
+    with flight:
+        with _PHOTO_MEMO_LOCK:
+            entry = _VIEW_MEMO.get(key)
+        if entry is not None:
+            return dict(entry[1])
+        value = build()
+        _view_memo_store(key, value)
+        return dict(value) if isinstance(value, dict) else value
+
+
 def _photo_fields(board: dict[str, Any]) -> dict[str, Any]:
     """Metadatos de la foto para cualquier respuesta del tablero.
 
@@ -3575,6 +3655,13 @@ def api_optimize(
     board = _board("optimize", league, tier="core")
     if isinstance(board, JSONResponse):
         return board
+    result = _view_memo("optimize", league, board, lambda: _optimize_document(board, league))
+    if isinstance(result, dict):
+        result.update(_photo_fields(board))
+    return result
+
+
+def _optimize_document(board: dict[str, Any], league: str | None) -> Any:
     board = _enrich_board_optimize(board, _league(league), fresh=False)
     optimize = board.get("optimize")
     if not isinstance(optimize, dict):
@@ -3682,10 +3769,15 @@ def api_squads(
     board = _board("squads", league, tier="core")
     if isinstance(board, JSONResponse):
         return board
-    board = _overlay_core_history(board, _league(league))
-    board = _enrich_board_trends(board, _league(league))
-    payload = shape_squads(board)
-    payload.update(_photo_fields(board))
+
+    def _build() -> Any:
+        enriched = _overlay_core_history(board, _league(league))
+        enriched = _enrich_board_trends(enriched, _league(league))
+        return shape_squads(enriched)
+
+    payload = _view_memo("squads", league, board, _build)
+    if isinstance(payload, dict):
+        payload.update(_photo_fields(board))
     return payload
 
 
@@ -3958,9 +4050,11 @@ def api_needs(
     board = _board("needs", league, tier="core")
     if isinstance(board, JSONResponse):
         return board
-    board = _enrich_board_optimize(board, _league(league), fresh=False)
-    payload = shape_needs(board)
-    payload.update(_photo_fields(board))
+    payload = _view_memo(
+        "needs", league, board, lambda: shape_needs(_enrich_board_optimize(board, _league(league), fresh=False))
+    )
+    if isinstance(payload, dict):
+        payload.update(_photo_fields(board))
     return payload
 
 
@@ -4295,7 +4389,46 @@ def api_plan(
     board = _board("plan", league, tier="core")
     if isinstance(board, JSONResponse):
         return board
-    return _plan_document(board)
+    document = _view_memo("plan", league, board, lambda: _plan_document(board), extra=_note_stamp())
+    if isinstance(document, dict):
+        document.update(_photo_fields(board))
+    return document
+
+
+@app.get("/api/plan/en-juego")
+@_read_only
+def api_plan_en_juego(
+    league: str | None = Query(default=None),
+) -> Any:
+    """Solo la jornada en juego (depende del reloj). La app la relee cada 2 min.
+
+    Antes releía ``/api/plan`` entero para quedarse con este trozo: 8 s de CPU
+    en Render cada dos minutos mientras la app estaba abierta.
+    """
+    board = _board("plan", league, tier="core")
+    if isinstance(board, JSONResponse):
+        return board
+    from toolbox.engine.live_matchday import construir_jornada_en_juego
+    from toolbox.player_history import actas_en_cache
+
+    squads = board.get("squads") if isinstance(board.get("squads"), dict) else None
+    trends = board.get("trends") if isinstance(board.get("trends"), dict) else None
+    en_juego = construir_jornada_en_juego(squads, trends, actas_en_cache(), now=datetime.now(timezone.utc))
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "command": "plan-en-juego",
+        "jornada_en_juego": en_juego,
+        **_photo_fields(board),
+    }
+
+
+def _note_stamp() -> int:
+    """La nota del experto entra en el plan: si cambia, el plan guardado ya no vale."""
+    try:
+        return _note_path().stat().st_mtime_ns
+    except OSError:
+        return 0
 
 
 def _board_with_fresh_titularity(board: dict[str, Any]) -> dict[str, Any]:
