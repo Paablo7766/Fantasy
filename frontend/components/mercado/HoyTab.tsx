@@ -31,10 +31,9 @@ function Tile({ player, photo, index, planBid, onOpen }: { player: MarketDecisio
   const name = playerName(player);
   const action = marketAction(player);
   const verdict = ACTION_VERDICT[action];
-  // Una sola puja por jugador: la del plan si es objetivo; si no, la del motor; si no, la ideal del tramo.
-  const tramoIdeal = typeof player.puja_tramo?.ideal_eur === "number" ? player.puja_tramo.ideal_eur : null;
-  const bid = planBid ?? (action === "PUJAR" ? executableBid(player) : null) ?? tramoIdeal;
-  const bidLabel = planBid !== null ? "Puja del plan" : bid !== null ? (action === "PUJAR" ? "Puja" : "Puja ideal") : "Valor";
+  // Una sola puja por jugador: la del plan si es objetivo; si no, la del motor cuando toca pujar.
+  const bid = planBid ?? (action === "PUJAR" ? executableBid(player) : null);
+  const bidLabel = planBid !== null ? "Puja del plan" : bid !== null ? "Puja" : "Valor";
   const trend = parsePct(player.prevision_7d_pct);
   const note = typeof player.nota_mercado === "number" ? player.nota_mercado : null;
   const accent = note === null ? TONE.gray : gradeColor(note);

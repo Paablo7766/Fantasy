@@ -61,13 +61,13 @@ function isCashVeto(player: MarketDecision): boolean {
 }
 
 /**
- * Cifras si liberas caja vendiendo a otro jugador. Salen de las fuentes
- * (ideal/máx.), que no dependen de tu saldo; la puja smart sí se recorta a la
- * caja, así que no sirve aquí.
+ * Cifras si liberas caja vendiendo a otro jugador. Salen de la puja de la app y
+ * de la máxima de las fuentes, que no dependen de tu saldo; la puja smart sí se
+ * recorta a la caja, así que no sirve aquí.
  */
 function ifYouSell(player: MarketDecision, cash: number | null): { ideal: number; max: number | null; missing: number | null } | null {
   if (!isCashVeto(player)) return null;
-  const ideal = num(player.ideal_bid) ?? num(player.own_ideal_bid) ?? num(player.af_ideal_bid) ?? num(player.app_bid_eur);
+  const ideal = num(player.app_bid_eur);
   if (ideal === null) return null;
   const max = num(player.max_bid) ?? num(player.own_max_bid) ?? num(player.af_max_bid) ?? num(player.financial_max_bid_eur);
   return { ideal, max: max !== null && max > ideal ? max : null, missing: cash !== null && ideal > cash ? ideal - cash : null };
@@ -202,10 +202,10 @@ function TablaPuja({ tramo, puesto, euros, sinPuntos, fetchedAt, pujaPlan }: { t
   const bruto = Math.round(xp * euros + reventa);
   const tope = typeof tramo.tope_eur === "number" ? Math.max(0, tramo.tope_eur) : null;
   const maxima = tope === null ? bruto : Math.min(bruto, tope);
-  const referencia = typeof tramo.ideal_eur === "number" ? tramo.ideal_eur : null;
-  // Si el jugador está en tu plan, la primera cifra es la del plan (la misma de Inicio).
+  // Si el jugador está en tu plan, la primera cifra es la del plan (la misma de
+  // Inicio); si no, manda tu máxima. La «puja ideal» de las fuentes no se enseña.
   const delPlan = typeof pujaPlan === "number" && pujaPlan > 0;
-  const ideal = delPlan ? (pujaPlan as number) : referencia;
+  const ideal = delPlan ? (pujaPlan as number) : null;
   const asegurar = tramo.fiable && typeof tramo.asegurar_eur === "number" ? tramo.asegurar_eur : null;
   const presente = tramo.xp_presente === true || (tramo.xp_presente == null && !sinPuntos);
   const segundos = segundosDesde(tramo.xp_fetched_at || fetchedAt) ?? (typeof tramo.xp_edad_horas === "number" ? tramo.xp_edad_horas * 3600 : null);
@@ -213,11 +213,9 @@ function TablaPuja({ tramo, puesto, euros, sinPuntos, fetchedAt, pujaPlan }: { t
   const fresco = presente && segundos !== null && segundos <= CADUCIDAD_XP_S;
   const noCompensa = fresco && asegurar !== null && asegurar > maxima;
   const rivales = Array.isArray(tramo.rivales) ? tramo.rivales : [];
-  // Una frase que ordena las tres cifras: hasta dónde tiene sentido llegar.
-  // La ideal es lo que suele costar; la máxima, lo que te vale a ti. Si lo
-  // primero pasa de lo segundo, el jugador está caro para tu equipo.
+  // Una frase que ordena las cifras: hasta dónde tiene sentido llegar. Si la
+  // puja del plan pasa de tu máxima, el jugador está caro para tu equipo.
   const caro = fresco && ideal !== null && ideal > maxima;
-  const puja = ideal !== null ? <Neg>{money(ideal)}</Neg> : "la ideal";
   const veredicto: ReactNode = !fresco ? (
     horas !== null && horas >= 24 ? (
       `Sin puja máxima: la previsión de puntos es de hace ${horas} h. Actualiza para saber hasta dónde te compensa.`
@@ -227,33 +225,35 @@ function TablaPuja({ tramo, puesto, euros, sinPuntos, fetchedAt, pujaPlan }: { t
   ) : caro ? (
     maxima > 0 ? (
       <>
-        <Neg>No compensa.</Neg> Lo normal es pagar <Neg>{money(ideal)}</Neg> y a ti solo te vale hasta <Neg>{money(maxima)}</Neg>. Mejor déjalo pasar.
+        <Neg>No compensa.</Neg> Tu plan puja <Neg>{money(ideal)}</Neg> y a ti solo te vale hasta <Neg>{money(maxima)}</Neg>.
       </>
     ) : (
       <>
-        <Neg>No compensa.</Neg> Lo normal es pagar <Neg>{money(ideal)}</Neg> y no te aporta puntos en tu once.
+        <Neg>No compensa.</Neg> No te aporta puntos en tu once.
       </>
     )
   ) : noCompensa ? (
     <>
-      Puja {puja}. Asegurarlo (<Neg>{money(asegurar)}</Neg>) ya pasa de tu máxima (<Neg>{money(maxima)}</Neg>): no subas más.
+      {ideal !== null ? <>Puja <Neg>{money(ideal)}</Neg>. </> : null}Asegurarlo (<Neg>{money(asegurar)}</Neg>) ya pasa de tu máxima (<Neg>{money(maxima)}</Neg>): no subas más.
     </>
   ) : asegurar !== null ? (
     <>
-      Puja {puja}; si hace falta, sube hasta <Neg>{money(asegurar)}</Neg> para asegurarlo. <Neg>Nunca pases de {money(maxima)}.</Neg>
+      {ideal !== null ? <>Puja <Neg>{money(ideal)}</Neg>; si</> : "Si"} hace falta, sube hasta <Neg>{money(asegurar)}</Neg> para asegurarlo. <Neg>Nunca pases de {money(maxima)}.</Neg>
     </>
   ) : (
     <>
-      Puja {puja} y <Neg>no pases de {money(maxima)}</Neg>.
+      {ideal !== null ? <>Puja <Neg>{money(ideal)}</Neg> y </> : null}<Neg>{ideal !== null ? "no" : "No"} pases de {money(maxima)}</Neg>.
     </>
   );
+  // Sin puja del plan, la cifra grande es tu máxima (y no se repite abajo).
+  const heroCifra = delPlan ? money(ideal) : fresco ? money(maxima) : "—";
   return (
     <div className="mt-5">
       <div className="rounded-2xl bg-white/[0.04] px-4 pb-1 pt-4">
-        <p className="text-[12px] font-medium uppercase tracking-[0.12em] text-white/45">{delPlan ? "Tu puja" : "Puja ideal"}</p>
-        <p className={`mt-2 text-[2.6rem] font-bold leading-none tracking-[-0.035em] tabular-nums ${caro ? "text-white/45" : "text-white"}`}>{ideal === null ? "—" : money(ideal)}</p>
+        <p className="text-[12px] font-medium uppercase tracking-[0.12em] text-white/45">{delPlan ? "Tu puja" : "Tu máxima"}</p>
+        <p className={`mt-2 text-[2.6rem] font-bold leading-none tracking-[-0.035em] tabular-nums ${caro ? "text-white/45" : "text-white"}`}>{heroCifra}</p>
         <p className="mt-2 text-[12px] leading-tight text-white/40" style={caro ? { color: TONE.red } : undefined}>
-          {caro ? "más de lo que te vale" : delPlan ? "la de tu plan de hoy" : "lo normal en tu liga"}
+          {caro ? "más de lo que te vale" : delPlan ? "la de tu plan de hoy" : fresco ? "lo máximo que te compensa" : "sin calcular"}
         </p>
         <div className="mt-4 divide-y divide-white/[0.07] border-t border-white/[0.07]">
           <FilaPuja
@@ -262,7 +262,9 @@ function TablaPuja({ tramo, puesto, euros, sinPuntos, fetchedAt, pujaPlan }: { t
             cifra={asegurar === null ? "—" : money(asegurar)}
             apagada={asegurar === null || noCompensa || caro}
           />
-          <FilaPuja titulo="Tu máxima" pie={fresco ? "lo máximo que te compensa" : "sin calcular"} cifra={fresco ? money(maxima) : "—"} apagada={!fresco} />
+          {delPlan ? (
+            <FilaPuja titulo="Tu máxima" pie={fresco ? "lo máximo que te compensa" : "sin calcular"} cifra={fresco ? money(maxima) : "—"} apagada={!fresco} />
+          ) : null}
         </div>
       </div>
       <p className="mt-4 text-[14.5px] leading-snug text-white/65">{veredicto}</p>
@@ -358,7 +360,7 @@ export function PlayerCard({
     const action = marketAction(player);
     const verdict = ACTION_VERDICT[action];
     const tramo = player.puja_tramo ?? null;
-    const ideal = tramo ? (typeof tramo.ideal_eur === "number" ? tramo.ideal_eur : null) : executableBid(player);
+    const ideal = typeof planBid === "number" && planBid > 0 ? planBid : executableBid(player);
     const cash = num(cashProp);
     // El máximo de las fuentes no mira tu caja: pasar de ella te deja en
     // negativo y con saldo negativo puntúas 0, así que se recorta a la caja.
@@ -400,7 +402,7 @@ export function PlayerCard({
     // «Caja después» con la cifra grande de la ficha, no con `bid_eur`.
     const shownBid = ideal ?? sell?.ideal ?? null;
     const cashAfter = cash !== null && shownBid !== null ? cash - shownBid : num(player.cash_after_eur);
-    const bidLabel = sell ? "Puja ideal si vendes a alguien" : action === "PUJAR" ? "Puja recomendada" : "Si decides pujar";
+    const bidLabel = sell ? "Puja si vendes a alguien" : action === "PUJAR" ? "Puja recomendada" : "Si decides pujar";
     const status = statusBadgeLabel(player.official_status || player.player_status);
     const overbidStatus = player.bid_plan?.overbid?.status;
     const improves = delta !== null && delta > 0 && Boolean(player.replaces?.name);
