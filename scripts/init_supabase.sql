@@ -173,3 +173,41 @@ create table if not exists public.xi_locks (
 
 alter table public.advice_events enable row level security;
 alter table public.xi_locks enable row level security;
+
+-- Consejos de creadores (scripts/consejos_creadores.py). Solo registro y
+-- medición: ni el xP, ni la puja máxima ni el plan leen estas tablas.
+create table if not exists public.creator_videos (
+    video_id text primary key,
+    creator text not null,
+    published_on text not null,
+    title text,
+    url text,
+    scope text not null default 'mercado',
+    transcript text,
+    stored_at double precision not null
+);
+
+-- Una fila por consejo. subject_id es el player_id de LaLiga, o el nombre del
+-- club cuando el creador opina de equipos.
+create table if not exists public.creator_picks (
+    video_id text not null references public.creator_videos (video_id) on delete cascade,
+    subject_kind text not null default 'player',
+    subject_id text not null,
+    mention text not null,
+    kind text not null,
+    category text,
+    premium_min_eur bigint,
+    premium_max_eur bigint,
+    predicted_points double precision,
+    value_eur bigint,
+    change_1d_eur bigint,
+    reviewed boolean not null default false,
+    stored_at double precision not null,
+    primary key (video_id, subject_kind, subject_id)
+);
+
+create index if not exists creator_picks_subject_idx
+    on public.creator_picks (subject_id);
+
+alter table public.creator_videos enable row level security;
+alter table public.creator_picks enable row level security;
