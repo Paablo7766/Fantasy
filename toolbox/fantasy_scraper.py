@@ -57,6 +57,7 @@ _FF_NAME = re.compile(r'class="nombre[^"]*"[^>]*>\s*([^<]+?)\s*</div>', re.I)
 # (hora de Madrid, sin zona) va justo antes del enlace del partido; en la ficha
 # de Analítica Fantasy, dentro del JSON-LD ``SportsEvent`` (con zona).
 _FF_START = re.compile(r'<time\s+itemprop="startDate"\s+content="([^"]+)"', re.I)
+_FF_TOOLTIP = re.compile(r'"[^>]*?data-tooltip="([^"]+)"', re.I)
 _AF_START = re.compile(r'SportsEvent.{0,800}?startDate\\?"\s*:\s*\\?"([^"\\]+)', re.I | re.S)
 _PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)")
 _AF_POSITION = {0: "POR", 1: "DEF", 2: "MC", 3: "DEL"}
@@ -181,6 +182,25 @@ def ff_kickoffs(page: str) -> dict[str, datetime]:
         link = _FF_MATCH_URL.search(main, match.end())
         if moment is not None and link is not None:
             found.setdefault(link.group(0), moment)
+    return found
+
+
+def ff_saques_por_partido(page: str) -> dict[tuple[str, str], datetime]:
+    """Saque publicado de cada partido del índice de FútbolFantasy, por (local, visitante) normalizados."""
+    main = re.split(r"<aside", page, maxsplit=1, flags=re.I)[0]
+    found: dict[tuple[str, str], datetime] = {}
+    for match in _FF_START.finditer(main):
+        moment = _kickoff(match.group(1))
+        link = _FF_MATCH_URL.search(main, match.end())
+        if moment is None or link is None:
+            continue
+        title = _FF_TOOLTIP.match(main, link.end())
+        if title is None:
+            continue
+        home, separador, away = html.unescape(title.group(1)).partition(" - ")
+        key = (normalize_club(home), normalize_club(away))
+        if separador and all(key):
+            found.setdefault(key, moment)
     return found
 
 

@@ -20,11 +20,13 @@ from __future__ import annotations
 import csv
 import io
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from toolbox.understat import (
+    FixtureInfo,
     load_understat,
     next_fixtures,
     parse_understat_payload,
@@ -316,6 +318,39 @@ def _completar_con_openfootball(dates: list[dict[str, Any]], *, now: datetime) -
             row[lado]["title"] = titulos.get(normalize_club(titulo), titulo)
     dates.extend(nuevos)
     return len(nuevos)
+
+
+# El estimado es el viernes a las 21:00 y la jornada acaba el lunes; más lejos es otro partido.
+_MARGEN_SAQUE_PUBLICADO = timedelta(days=6)
+
+
+def aplicar_saques_publicados(
+    fixtures: dict[str, FixtureInfo], saques: dict[tuple[str, str], datetime]
+) -> tuple[dict[str, FixtureInfo], int]:
+    """Cambia el saque estimado por el publicado (FútbolFantasy). Devuelve los partidos y cuántos cambian.
+
+    openfootball no trae hora y el estimado es siempre el viernes a las 21:00: la J18
+    salía el 1 de enero y empezaba el sábado 2 a las 14:00. Un saque que ya venía con
+    hora no se toca, y sin saque publicado se queda el estimado con su marca «aprox.».
+    """
+    from toolbox.understat import normalize_club
+
+    cambios = 0
+
+    def corregir(club: str, fixture: FixtureInfo) -> FixtureInfo:
+        nonlocal cambios
+        siguientes = tuple(corregir(club, item) for item in fixture.siguientes)
+        rival = normalize_club(fixture.opponent)
+        real = saques.get((club, rival) if fixture.home else (rival, club)) if fixture.estimado else None
+        previsto = datetime.fromisoformat(fixture.kickoff) if real is not None and fixture.kickoff else None
+        if real is None or previsto is None or abs(real - previsto) > _MARGEN_SAQUE_PUBLICADO:
+            return replace(fixture, siguientes=siguientes)
+        cambios += 1
+        return replace(
+            fixture, kickoff=real.astimezone(timezone.utc).isoformat(), estimado=False, siguientes=siguientes
+        )
+
+    return {club: corregir(club, fixture) for club, fixture in fixtures.items()}, cambios
 
 
 def load_stats_backup(client: Any, *, ttl: float, fresh: bool, now: datetime | None = None):

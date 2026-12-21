@@ -1628,6 +1628,7 @@ def promover_jornada_bloqueada(players: list[dict[str, Any]], *, now: datetime |
                 "opponent": proxima.get("opponent") or fixture.get("opponent"),
                 "home": proxima.get("is_home") if proxima.get("is_home") is not None else fixture.get("home"),
                 "kickoff": proxima.get("kickoff"),
+                "kickoff_estimado": proxima.get("kickoff_estimado") is True,
             }
         player["jornada_corrida"] = True
         corridos += 1

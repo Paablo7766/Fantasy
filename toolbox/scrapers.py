@@ -2137,6 +2137,25 @@ def prefetch_futbolfantasy(*, fresh: bool, ttl: ScrapeTTL | None = None) -> None
         logger.debug("Calentamiento de FútbolFantasy fallido", exc_info=True)
 
 
+def _con_saques_publicados(
+    client: ExternalClient, fixtures: dict[str, Any], lineup_sources: dict[str, Any], *, ttl: float
+) -> dict[str, Any]:
+    """Saque real de la jornada en lugar del estimado. Lee el índice que ``load_lineups`` ya dejó en caché."""
+    from toolbox.fantasy_scraper import FF_LINEUPS_URL, ff_saques_por_partido
+    from toolbox.stats_fallback import aplicar_saques_publicados
+
+    if not (lineup_sources.get("futbolfantasy_lineups") or {}).get("ok"):
+        return fixtures
+    if not any(item.estimado for fixture in fixtures.values() for item in (fixture, *fixture.siguientes)):
+        return fixtures
+    try:
+        page, _cached = client.get_text(FF_LINEUPS_URL, ttl=ttl, fresh=False)
+        return aplicar_saques_publicados(fixtures, ff_saques_por_partido(page))[0]
+    except Exception:  # noqa: BLE001 — sin saque publicado queda el estimado, marcado «aprox.»
+        logger.warning("No se pudo leer el saque publicado de la jornada", exc_info=True)
+        return fixtures
+
+
 def _cross(
     catalog: list[CanonicalPlayer],
     resolver: EntityResolver,
@@ -2191,6 +2210,7 @@ def _cross(
         sofa_fetch = sofa_future.result()
         understat_rows, fixtures_by_club, understat_strengths, team_rolling, understat_status = understat_future.result()
         jp_rows, jp_status = jp_future.result()
+    fixtures_by_club = _con_saques_publicados(client, fixtures_by_club, lineup_sources, ttl=clocks.market)
     league_vals = [
         item.avg_xg
         for item in {id(v): v for v in understat_strengths.values()}.values()

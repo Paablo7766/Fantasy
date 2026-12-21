@@ -48,3 +48,12 @@ _Sin ciclos todavía._
 - causa: la serie oficial no trae número de jornada; se usa el último weekPoints de cada titular
 - corrección: no se cambian los pesos del solver en este ciclo
 - auditoria-xi:70.51:82.0:2206,2384,2418,2680,2703,2713,2933,3023,3082,3090,3260
+
+## AUDITORÍA 2026-12-06 12:51 Europe/Madrid · jornada 15
+
+- previsto: 54.41 puntos del XI (guardado 2026-11-15T22:08:25.346974+00:00)
+- realizado: 0 (actas de la jornada 15)
+- error: -54.41
+- causa: previsión guardada antes del bloqueo y actas de la misma jornada; sin acta (0 pts): 2362, 2703, 2713, 2772, 2923, 2933, 3023, 3026, 3082, 3090, 3260
+- corrección: no se cambian los pesos del solver en este ciclo
+- auditoria-xi-j15:54.41:0:2362,2703,2713,2772,2923,2933,3023,3026,3082,3090,3260

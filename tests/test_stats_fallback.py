@@ -227,3 +227,52 @@ def test_reloj_marca_aprox_el_saque_estimado() -> None:
     trends["players"][3]["fixture"]["kickoff_estimado"] = False
     events, _, _ = build_clock(trends=trends, squads=None, decisions=[], now=ahora)
     assert next(e for e in events if e["kind"] == "inicio_jornada")["estimado"] is False
+
+
+FF_INDICE_J18 = """
+<time itemprop="startDate" content="2027-01-02 14:00:00"></time>
+<a href="https://www.futbolfantasy.com/partidos/22624-rayo-atletico" class="partido" data-tooltip="Rayo - Atlético" ></a>
+<time itemprop="startDate" content="2027-01-03 18:30:00"></time>
+<a href="https://www.futbolfantasy.com/partidos/22627-racing-athletic" class="partido" data-tooltip="Racing - Athletic" ></a>
+<aside><time itemprop="startDate" content="2026-12-19 14:00:00"></time>
+<a href="https://www.futbolfantasy.com/partidos/1-celta-deportivo" data-tooltip="Celta - Deportivo"></a></aside>
+"""
+
+
+def test_saque_publicado_sustituye_al_estimado() -> None:
+    """La J18 salía el viernes 1 de enero a las 21:00 y empezaba el sábado 2 a las 14:00."""
+    from toolbox.fantasy_scraper import ff_saques_por_partido
+    from toolbox.stats_fallback import _completar_con_openfootball, aplicar_saques_publicados
+    from toolbox.understat import next_fixtures
+
+    ahora = datetime(2026, 12, 21, 20, 0, tzinfo=timezone.utc)
+    dates: list = []
+    _completar_con_openfootball(dates, now=ahora)
+    # openfootball trae todas las jornadas futuras: la primera de cada club es la que toca corregir.
+    dates = [row for row in dates if row["round"] in (18, 19)]
+    fx = next_fixtures(dates, {}, now=ahora)
+    assert fx["rayo"].kickoff == "2027-01-01T20:00:00+00:00" and fx["rayo"].estimado
+
+    saques = ff_saques_por_partido(FF_INDICE_J18)
+    assert set(saques) == {("rayo", "atletico madrid"), ("racing", "athletic")}
+    nuevos, cambios = aplicar_saques_publicados(fx, saques)
+    assert cambios == 4
+    for club in ("rayo", "atletico madrid"):
+        assert nuevos[club].kickoff == "2027-01-02T13:00:00+00:00"
+        assert nuevos[club].estimado is False
+    # La jornada siguiente y los partidos sin saque publicado siguen estimados.
+    assert nuevos["rayo"].siguientes[0].estimado is True
+    assert nuevos["celta"] == fx["celta"]
+
+
+def test_saque_publicado_no_toca_hora_conocida_ni_fechas_lejanas() -> None:
+    from dataclasses import replace
+
+    from toolbox.stats_fallback import aplicar_saques_publicados
+    from toolbox.understat import FixtureInfo
+
+    con_hora = FixtureInfo("Atlético", None, True, "2027-01-02T12:00:00+00:00", 3, None, None)
+    saques = {("rayo", "atletico madrid"): datetime(2027, 1, 2, 13, 0, tzinfo=timezone.utc)}
+    assert aplicar_saques_publicados({"rayo": con_hora}, saques) == ({"rayo": con_hora}, 0)
+    lejos = replace(con_hora, kickoff="2027-02-12T20:00:00+00:00", estimado=True)
+    assert aplicar_saques_publicados({"rayo": lejos}, saques) == ({"rayo": lejos}, 0)
