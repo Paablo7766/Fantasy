@@ -14,7 +14,12 @@ del vídeo y mira la ganancia ``--dias`` después. La compara con dos varas:
   Solo se excluye al propio jugador; quitar a los demás recomendados deja
   vecinos peores e infla el resultado.
 - «los que más suben»: los N que más suben ese día, con N igual al número de
-  compras del vídeo.
+  compras del vídeo. Para las ventas, los N que más bajan.
+
+Las compras de categoría «estrella» van aparte: el creador las propone para
+quedárselas, no para ganar dinero. El resumen por creador trata cada vídeo como
+una sola observación, porque los jugadores de un mismo vídeo no son
+independientes.
 """
 
 from __future__ import annotations
@@ -40,6 +45,10 @@ VALOR_MINIMO = 2_000_000
 VECINOS = 8
 ESPERA_MAXIMA = 4  # días de margen para encontrar una foto completa
 HUECO_MAXIMO = 3  # días que puede faltar la foto anterior o retrasarse la de venta
+PRIMA_MINIMA = 1_000_000  # por debajo es «a valor de mercado»: casi cualquier subida la recupera
+VIDEOS_MINIMOS = 3  # con menos no se da intervalo
+# t de Student al 95 % por grados de libertad (1 a 10; a partir de ahí, el último).
+T_95 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228)
 
 Precios = dict[str, dict[str, int]]
 
@@ -164,6 +173,20 @@ def intervalo(valores: list[float], vueltas: int = 4000) -> tuple[float, float]:
     return medias[int(vueltas * 0.025)], medias[int(vueltas * 0.975)]
 
 
+def intervalo_t(valores: list[float]) -> tuple[float, float] | None:
+    """Intervalo al 95 % de la media con pocas observaciones (una por vídeo)."""
+    n = len(valores)
+    if n < VIDEOS_MINIMOS:
+        return None
+    media = statistics.fmean(valores)
+    margen = T_95[min(n - 1, len(T_95)) - 1] * statistics.stdev(valores) / n**0.5
+    return media - margen, media + margen
+
+
+def _grupo(pick: dict[str, Any]) -> str:
+    return "estrella" if pick["kind"] == "compra" and pick.get("category") == "estrella" else pick["kind"]
+
+
 def examinar(precios: Precios, publicado: str, picks: list[dict[str, Any]], dias: int) -> dict[str, Any]:
     dias_completos = completos(precios)
     entrada = dia_de_compra(dias_completos, publicado)
@@ -175,28 +198,98 @@ def examinar(precios: Precios, publicado: str, picks: list[dict[str, Any]], dias
         margen = f"{_mas(compra, dias)} al {_mas(compra, dias + HUECO_MAXIMO)}"
         return {"estado": f"pendiente: hace falta una foto de precios del {margen}", "compra": compra}
     mov = movimientos(precios, previo, compra, venta)
-    out: dict[str, Any] = {"estado": "medido", "compra": compra, "venta": venta, "grupos": {}}
-    for tipo in ("compra", "venta", "evitar"):
-        ids = [p["subject_id"] for p in picks if p["kind"] == tipo and p["subject_kind"] == "player"]
-        dentro = [pid for pid in ids if pid in mov]
+    out: dict[str, Any] = {"estado": "medido", "compra": compra, "venta": venta, "grupos": {}, "ingenuas": {}, "detalle": []}
+    por_tipo: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for pick in picks:
+        if pick["subject_kind"] == "player":
+            por_tipo[_grupo(pick)].append(pick)
+    for tipo in ("compra", "estrella", "venta", "evitar"):
+        dentro = [pick for pick in por_tipo[tipo] if pick["subject_id"] in mov]
         if not dentro:
             continue
-        excesos = [exceso(mov, pid) for pid in dentro]
+        filas_tipo = [
+            {
+                "tipo": tipo,
+                "categoria": pick.get("category") or "sin categoría",
+                "prima": pick.get("premium_max_eur"),
+                "ganancia": mov[pick["subject_id"]][2],
+                "exceso": exceso(mov, pick["subject_id"]),
+            }
+            for pick in dentro
+        ]
+        out["detalle"] += filas_tipo
+        excesos = [f["exceso"] for f in filas_tipo]
         out["grupos"][tipo] = {
             "n": len(dentro),
-            "sin_precio": len(ids) - len(dentro),
-            "suben": sum(mov[pid][2] > 0 for pid in dentro),
-            "ganancia": statistics.fmean(mov[pid][2] for pid in dentro),
+            "sin_precio": len(por_tipo[tipo]) - len(dentro),
+            "suben": sum(f["ganancia"] > 0 for f in filas_tipo),
+            "ganancia": statistics.fmean(f["ganancia"] for f in filas_tipo),
             "exceso": statistics.fmean(excesos),
             "ic": intervalo(excesos) if len(excesos) > 2 else None,
         }
-    if "compra" in out["grupos"]:
-        n = out["grupos"]["compra"]["n"]
-        top = sorted(mov, key=lambda pid: -mov[pid][0])[:n]
-        out["ingenua"] = {
-            "n": n,
-            "suben": sum(mov[pid][2] > 0 for pid in top),
-            "ganancia": statistics.fmean(mov[pid][2] for pid in top),
+    for tipo, signo in (("compra", -1), ("venta", 1)):
+        if tipo in out["grupos"]:
+            n = out["grupos"][tipo]["n"]
+            top = sorted(mov, key=lambda pid: signo * mov[pid][0])[:n]
+            out["ingenuas"][tipo] = {
+                "n": n,
+                "suben": sum(mov[pid][2] > 0 for pid in top),
+                "ganancia": statistics.fmean(mov[pid][2] for pid in top),
+            }
+    return out
+
+
+def _medida(valores: list[float]) -> dict[str, Any]:
+    return {"media": statistics.fmean(valores), "ic": intervalo_t(valores), "videos": len(valores)}
+
+
+def resumir(resultados: list[dict[str, Any]]) -> dict[str, Any]:
+    """Junta los vídeos medidos de un creador. Cada vídeo pesa lo mismo."""
+    medidos = [res for res in resultados if res["estado"] == "medido"]
+    out: dict[str, Any] = {"videos": len(medidos), "tipos": {}, "categorias": {}, "primas": None}
+    for tipo in ("compra", "estrella", "venta", "evitar"):
+        con = [res for res in medidos if tipo in res["grupos"]]
+        if not con:
+            continue
+        grupos = [res["grupos"][tipo] for res in con]
+        out["tipos"][tipo] = {
+            "n": sum(g["n"] for g in grupos),
+            "suben": sum(g["suben"] for g in grupos),
+            "ganancia": _medida([g["ganancia"] for g in grupos]),
+            "exceso": _medida([g["exceso"] for g in grupos]),
+            # Diferencia emparejada: se resta dentro de cada vídeo, no entre medias globales.
+            "ingenua": _medida([res["grupos"][tipo]["ganancia"] - res["ingenuas"][tipo]["ganancia"] for res in con])
+            if tipo in con[0]["ingenuas"]
+            else None,
+        }
+    por_categoria: dict[tuple[str, str], list[list[dict[str, Any]]]] = defaultdict(list)
+    for res in medidos:
+        propias: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for fila in res["detalle"]:
+            if fila["tipo"] in ("compra", "venta"):
+                propias[fila["tipo"], fila["categoria"]].append(fila)
+        for clave, filas_cat in propias.items():
+            por_categoria[clave].append(filas_cat)
+    for clave, videos in por_categoria.items():
+        if len(videos) < VIDEOS_MINIMOS:
+            continue
+        out["categorias"][clave] = {
+            "n": sum(map(len, videos)),
+            "ganancia": _medida([statistics.fmean(f["ganancia"] for f in v) for v in videos]),
+            "exceso": _medida([statistics.fmean(f["exceso"] for f in v) for v in videos]),
+        }
+    con_prima = [
+        fila
+        for res in medidos
+        for fila in res["detalle"]
+        if fila["tipo"] == "compra" and (fila["prima"] or 0) >= PRIMA_MINIMA
+    ]
+    if con_prima:
+        out["primas"] = {
+            "n": len(con_prima),
+            "recuperadas": sum(f["ganancia"] >= f["prima"] for f in con_prima),
+            "prima": statistics.fmean(f["prima"] for f in con_prima),
+            "ganancia": statistics.fmean(f["ganancia"] for f in con_prima),
         }
     return out
 
@@ -216,9 +309,33 @@ def pintar(video: dict[str, Any], picks: list[dict[str, Any]], res: dict[str, An
         print(f"  {tipo:7} suben {g['suben']}/{g['n']} · media {_m(g['ganancia'])} · frente a parecidos {_m(g['exceso'])}{ic}")
         if g["sin_precio"]:
             print(f"          {g['sin_precio']} fuera (sin precio o por debajo de 2 M€)")
-    if "ingenua" in res:
-        g = res["ingenua"]
-        print(f"  los {g['n']} que más subían: suben {g['suben']}/{g['n']} · media {_m(g['ganancia'])}")
+    for tipo, g in res["ingenuas"].items():
+        cuales = "subían" if tipo == "compra" else "bajaban"
+        print(f"  los {g['n']} que más {cuales}: suben {g['suben']}/{g['n']} · media {_m(g['ganancia'])}")
+
+
+def _con_ic(medida: dict[str, Any]) -> str:
+    ic = medida["ic"]
+    return _m(medida["media"]) + (f" [{_m(ic[0])}; {_m(ic[1])}]" if ic else " (sin intervalo: pocos vídeos)")
+
+
+def pintar_resumen(creador: str, resumen: dict[str, Any]) -> None:
+    print(f"\n═ {creador} · {resumen['videos']} vídeos medidos, cada uno cuenta como una observación")
+    for tipo, g in resumen["tipos"].items():
+        print(f"  {tipo:8} {g['n']} consejos en {g['ganancia']['videos']} vídeos, suben {g['suben']} · media {_con_ic(g['ganancia'])}")
+        print(f"           frente a parecidos {_con_ic(g['exceso'])}")
+        if g["ingenua"]:
+            cuales = "suben" if tipo == "compra" else "bajan"
+            print(f"           frente a los que más {cuales} {_con_ic(g['ingenua'])}")
+        if tipo == "venta":
+            print("           (en ventas, negativo es acierto: cayeron más)")
+    for (tipo, categoria), g in sorted(resumen["categorias"].items(), key=lambda kv: (kv[0][0], -kv[1]["ganancia"]["media"])):
+        print(f"    {tipo}/{categoria} ({g['n']}): media {_m(g['ganancia']['media'])} · frente a parecidos {_con_ic(g['exceso'])}")
+    if primas := resumen["primas"]:
+        print(
+            f"  primas máximas recuperadas solo con la subida: {primas['recuperadas']}/{primas['n']}"
+            f" (prima media {_m(primas['prima'])}, subida media {_m(primas['ganancia'])})"
+        )
 
 
 def _paginas(client: Any, tabla: str, columnas: str, orden: list[str], filtro: Any = None) -> list[dict[str, Any]]:
@@ -260,18 +377,23 @@ def informe(client: Any, dias: int, rutas: list[Path]) -> None:
     hacen_falta = {_mas(v["published_on"], d) for v in videos for d in range(-HUECO_MAXIMO, ESPERA_MAXIMA + 1)}
     hacen_falta |= {_mas(v["published_on"], d + dias) for v in videos for d in range(ESPERA_MAXIMA + HUECO_MAXIMO + 1)}
     precios = leer_precios(client, hacen_falta) if videos else {}
-    medidos: dict[str, int] = defaultdict(int)
+    por_creador: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for video in videos:
         picks = por_video[video["video_id"]]
         if video["scope"] == "equipos":
             res = {"estado": "opina de clubes: se mide con los puntos de la J18 a la J22"}
         else:
             res = examinar(precios, video["published_on"], picks, dias)
-        medidos[video["creator"]] += res["estado"] == "medido"
+        por_creador[video["creator"]].append(res)
         pintar(video, picks, res)
-    print("\nVídeos medidos por creador: " + (", ".join(f"{c} {n}" for c, n in sorted(medidos.items())) or "ninguno"))
+    resumenes = {creador: resumir(resultados) for creador, resultados in sorted(por_creador.items())}
+    for creador, resumen in resumenes.items():
+        if resumen["videos"]:
+            pintar_resumen(creador, resumen)
+    print("\nVídeos medidos por creador: " + (", ".join(f"{c} {r['videos']}" for c, r in resumenes.items()) or "ninguno"))
     print("Hacen falta unos 5 por creador, de semanas distintas, para detectar 1 M€ por jugador.")
-    print("El intervalo trata a los jugadores como independientes: es optimista.")
+    print("El intervalo de cada vídeo trata a los jugadores como independientes: es optimista. El del creador, no,")
+    print("pero dos vídeos a menos de --dias días comparten fechas y jugadores.")
 
 
 def main() -> int:
