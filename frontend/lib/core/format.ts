@@ -292,3 +292,14 @@ export function roiPct(value: number | null | undefined): string {
   const sign = value > 0 ? "+" : "";
   return `${sign}${(value * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`;
 }
+
+/** «lun 28, 13:51» en hora de Madrid. */
+export function opensAt(iso: string): string {
+  return new Date(iso).toLocaleString("es-ES", {
+    timeZone: "Europe/Madrid",
+    weekday: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

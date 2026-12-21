@@ -14,6 +14,8 @@ export type PlanFichajeAccion = {
   mejora_neta?: number | null;
   prevision_7d_pct?: number | null;
   detalle?: string | null;
+  /** Cláusula aún bloqueada que se abre antes del cierre de clausulazos (ISO). */
+  abre_at?: string | null;
   /** Cifra redonda que daría La Pizarra y la nuestra cuando hay demanda alta. */
   puja_pizarra?: number | null;
   puja_anti_pizarra?: number | null;

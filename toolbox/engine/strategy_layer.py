@@ -383,6 +383,35 @@ def _clause_open(row: dict[str, Any], now: datetime) -> bool:
     return lock.get("is_locked") is False
 
 
+def _clause_opens_at(row: dict[str, Any], now: datetime, cierre: datetime | None) -> datetime | None:
+    """Cuándo se abre una cláusula hoy bloqueada, si se abre antes del cierre de clausulazos.
+
+    ``None`` si ya está abierta, si está blindada, si no hay fecha fiable o si se
+    abre cuando el mercado de clausulazos ya ha cerrado (24 h antes de la jornada).
+    """
+    if cierre is None or row.get("shielded") is True:
+        return None
+    lock = row.get("clause_lock") if isinstance(row.get("clause_lock"), dict) else {}
+    abre = _parse_kickoff(lock.get("expires_at"))
+    if abre is None or abre <= now or abre >= cierre:
+        return None
+    return abre
+
+
+def _coste_clausula_al_abrir(
+    clause: int, valor: int | None, pct_7d: float | None, abre: datetime, now: datetime
+) -> int:
+    """Lo que habrá que pagar el día que se abra.
+
+    La cláusula nunca baja del valor de mercado: si el jugador sube hasta pasarla,
+    la cláusula sube con él.
+    """
+    if not isinstance(valor, int) or valor <= 0 or pct_7d is None or pct_7d <= 0:
+        return max(clause, valor or 0)
+    dias = max(0.0, (abre - now).total_seconds() / 86_400.0)
+    return max(clause, int(round(valor * (1.0 + pct_7d / 100.0 * dias / 7.0))))
+
+
 def _expires_today(value: Any, now: datetime) -> bool:
     moment = _parse_kickoff(value)
     if moment is None:
@@ -2739,11 +2768,17 @@ def _plan(
     mercado = mercado[:_MAX_PUJAS]
 
     clausulas: list[dict[str, Any]] = []
+    cierre_clausulas = _cierre_ventana(board, now)
     for row in records.values():
         if row.get("is_self") is True or row.get("position") not in POSITIONS:
             continue
+        # Cuenta la que está abierta y la que se abre antes del cierre: si solo se
+        # miran las de hoy, en un parón el plan deja la caja parada.
+        abre = None
         if not _clause_open(row, now):
-            continue
+            abre = _clause_opens_at(row, now, cierre_clausulas)
+            if abre is None:
+                continue
         clause = row.get("clause")
         jornada = row.get("jornada")
         player_id = row.get("player_id")
@@ -2762,6 +2797,8 @@ def _plan(
         parche = _es_parche_supervivencia({**row, "valor": valor}, _puestos_en_hueco(records))
         if isinstance(valor, int) and valor > 0 and clause > valor * 1.25 and not parche:
             continue
+        if abre is not None:
+            clause = _coste_clausula_al_abrir(clause, valor, _pct_previsto(previsto, player_id), abre, now)
         clausulas.append(
             {
                 "player_id": player_id,
@@ -2775,6 +2812,7 @@ def _plan(
                 "valor": valor if isinstance(valor, int) and valor > 0 else None,
                 "af_alerta_bajada": row.get("af_alerta_bajada") is True,
                 "supervivencia": parche,
+                "abre_at": abre.isoformat() if abre is not None else None,
             }
         )
     clausulas.sort(key=lambda item: float(item["eficiencia"]), reverse=True)

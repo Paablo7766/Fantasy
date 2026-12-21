@@ -214,7 +214,8 @@ def build_overlay(
         if mejora is None:
             continue
         despues = model.p(base_completo + mejora)
-        es_puja = a.get("tipo") == "PUJA"
+        # Una cláusula que aún no se ha abierto también se puede perder: otro puede adelantarse.
+        es_puja = a.get("tipo") == "PUJA" or bool(a.get("abre_at"))
         prob = ganar.get(a.get("player_id"), PROB_DESCONOCIDA) if es_puja else 1.0
         acciones.append(
             {
@@ -235,8 +236,20 @@ def build_overlay(
     acciones.sort(key=lambda r: -r["delta_p_ponderado"])
 
     puntos_once = _number(fichajes.get("puntos_once"))
-    compras_hoy = [a for a in fichajes.get("acciones") or [] if isinstance(a, dict) and a.get("tipo") in ("PUJA", "CLAUSULAZO")]
-    ventas_hoy = [a for a in fichajes.get("acciones") or [] if isinstance(a, dict) and a.get("tipo") in ("VENDE", "VENDER HOY", "VENTA")]
+    # ``puntos_once`` es el once de hoy: lo que queda para «luego» no está sumado, así
+    # que tampoco se cuenta como fichaje ni se resta como puja que se puede perder.
+    compras_hoy = [
+        a
+        for a in fichajes.get("acciones") or []
+        if isinstance(a, dict) and a.get("tipo") in ("PUJA", "CLAUSULAZO") and a.get("momento") in (None, "hoy")
+    ]
+    ventas_hoy = [
+        a
+        for a in fichajes.get("acciones") or []
+        if isinstance(a, dict)
+        and a.get("tipo") in ("VENDE", "VENDER HOY", "VENTA")
+        and a.get("momento") in (None, "hoy")
+    ]
     despues_jugadores = count + len(compras_hoy) - len(ventas_hoy)
     plan_total = None
     if puntos_once is not None:
@@ -280,8 +293,8 @@ def build_overlay(
     if void:
         candidatas = [
             x
-            for x in compras_hoy
-            if x.get("tipo") == "PUJA" and completa_once(players or [], x.get("posicion") or x.get("position"))
+            for x in fichajes.get("acciones") or []
+            if isinstance(x, dict) and x.get("tipo") == "PUJA" and completa_once(players or [], x.get("posicion") or x.get("position"))
         ]
         candidatas.sort(key=lambda x: -ganar.get(x.get("player_id"), PROB_DESCONOCIDA))
         if candidatas:

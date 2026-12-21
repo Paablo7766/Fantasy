@@ -171,7 +171,7 @@ export function PlanGuardarrailNota({ plan }: { plan: GuardarrailPlan | null | u
     <p className="px-1 text-[13px] leading-snug" style={color ? { color } : undefined} role="note">
       {plan.descartar
         ? `Descarta este plan: gastaría ${money(plan.gasto_plan_adicional)} más y el peor caso sería ${money(plan.saldo_peor)}, por debajo del límite de deuda.`
-        : `Este plan gasta ${money(plan.gasto_plan_adicional)} más y el peor caso sería ${money(plan.saldo_peor)}. Cabe en el 20 %, pero hay que vender antes del saque.`}
+        : `Este plan gasta ${money(plan.gasto_plan_adicional)} más y el peor caso sería ${money(plan.saldo_peor)}. ${plan.saldo_peor < 0 ? "Cabe en el 20 %, pero hay que vender antes del saque." : "Actualiza los datos antes de pagar: la caja puede haber cambiado."}`}
     </p>
   );
 }

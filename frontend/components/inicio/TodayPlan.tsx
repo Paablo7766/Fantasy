@@ -4,7 +4,7 @@ import { BlurText } from "@/components/ui/BlurText";
 import { RollingNumber } from "@/components/ui/RollingNumber";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { eur, eurShort, points, titularFull, titularShare } from "@/lib/core/format";
+import { eur, eurShort, opensAt, points, titularFull, titularShare } from "@/lib/core/format";
 import { signedPoints } from "@/lib/inicio/hoy";
 import { factsFor, photoFor, type PhotoIndex, type PlayerIndex } from "@/lib/core/photoIndex";
 import { Avatar, Chevron, Collapse, FactGrid, Tag, type Fact } from "@/components/inicio/ui";
@@ -121,6 +121,7 @@ function stepFrom(action: PlanFichajeAccion, photos: PhotoIndex): Step {
 
   let note: string | null = position;
   if (conditional) note = "Solo si ganas la puja";
+  else if (kind === "clausula" && action.abre_at) note = `Se abre el ${opensAt(action.abre_at)}`;
   else if (kind === "vende") note = "Acepta la oferta de LaLiga";
   else if (kind === "escaparate")
     note = (action.detalle || "").includes("Para tener oferta") ? "Mañana, véndelo solo si ganas la puja" : "Para recibir oferta, no lo vendas hoy";

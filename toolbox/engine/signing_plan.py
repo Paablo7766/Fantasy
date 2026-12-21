@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pulp
 
@@ -86,6 +88,7 @@ P_TITULAR_COMPRA = 0.50
 # Desempata a favor de sacar a un lesionado cuando al once le da igual.
 BONUS_REEMPLAZO_BAJA = 0.05
 _MILLON = 1_000_000
+_MADRID = ZoneInfo("Europe/Madrid")
 # Escaparate solo en la semana del cierre (un lunes normal son ~4 días). Un
 # anuncio dura como mucho 3 días y LaLiga renueva su oferta a diario: listar a
 # 13 días del cierre (parón) solo hace que caduque antes de necesitarla.
@@ -414,6 +417,17 @@ def _leer_pct(row: dict[str, Any]) -> float | None:
                 continue
             return number if math.isfinite(number) else None
     return None
+
+
+def _clausula_programada(row: dict[str, Any]) -> bool:
+    """Cláusula que hoy está bloqueada y se abre antes del cierre de clausulazos."""
+    return isinstance(row.get("abre_at"), str) and bool(row["abre_at"])
+
+
+def _cuando_abre(row: dict[str, Any]) -> str:
+    abre = datetime.fromisoformat(row["abre_at"]).astimezone(_MADRID)
+    dia = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")[abre.weekday()]
+    return f"{dia} {abre.day} a las {abre:%H:%M}"
 
 
 def _dias_texto(dias: float) -> str:
@@ -1233,6 +1247,13 @@ def _plan_once(
         for row in raids
         if row["player_id"] in clausula
     )
+    programadas = {row["player_id"] for row in raids if _clausula_programada(row)}
+    if programadas:
+        # Se pagan otro día y alguien puede adelantarse: su dinero sale de la caja que
+        # ya tienes, nunca de vender hoy a un jugador.
+        problem += pulp.lpSum(
+            _euros_de(f"clause:{pid}") * variable for pid, variable in clausula.items() if pid in programadas
+        ) <= max(0, saldo)
     gastos_busca = pulp.lpSum(coste_busca * busca[position] for position in POSITIONS)
     # Crédito del parón: solo cubre pujas que lo merecen y nunca pasa del 20 % del
     # valor del equipo. Sin el valor de toda la plantilla no se conoce el tope y
@@ -1253,6 +1274,12 @@ def _plan_once(
             for row in plantilla
             if isinstance(row.get("venta_eur"), int) and not isinstance(row.get("venta_eur"), bool)
         )
+        # La puja se cobra antes de que se abra la cláusula, que no admite crédito:
+        # con una programada en el plan, nada de tirar de él.
+        credito_maximo = sum(_euros_de(f"bid:{pid}") for pid in pujas_credito)
+        for pid, variable in clausula.items():
+            if pid in programadas:
+                problem += credito_usado <= credito_maximo * (1 - variable)
     problem += saldo + ingresos - gastos_puja - gastos_clausula - gastos_busca + credito_usado >= 0
 
     # Cobertura de cada puja. Las subastas se resuelven a la vez y puedes ganar
@@ -1302,14 +1329,18 @@ def _plan_once(
     if vende:
         problem += pulp.lpSum(_hoy(vendido) for vendido in vende) + pulp.lpSum(exceso.values()) <= max(
             0, len(plantilla) - XI_SIZE
-        ) + pulp.lpSum(list(clausula.values()) or [0])
+        ) + pulp.lpSum([variable for pid, variable in clausula.items() if pid not in programadas] or [0])
     # LaLiga no acepta pujas que te endeuden más del 20 % del valor del equipo.
     # Solo se aplica si se conoce el valor de toda la plantilla.
     if tope_deuda_conocido and puja:
         valor_equipo_hoy = (
             sum(valores_propios.values())
             - pulp.lpSum(valores_propios[vendido] * _hoy(vendido) for vendido in vende)
-            + pulp.lpSum((_valor_mercado(row) or 0) * clausula[row["player_id"]] for row in raids if row["player_id"] in clausula)
+            + pulp.lpSum(
+                (_valor_mercado(row) or 0) * clausula[row["player_id"]]
+                for row in raids
+                if row["player_id"] in clausula and row["player_id"] not in programadas
+            )
         )
         problem += gastos_puja + gastos_busca - caja_hoy <= DEUDA_PCT_EQUIPO * valor_equipo_hoy
     # Desempate: el suplente que baja o ya tiene oferta se vende hoy; el resto,
@@ -1652,7 +1683,8 @@ def _plan_once(
     )
     # El viernes ya no hay «mañana» antes del saque: la venta que financia el plan
     # se acepta hoy. Solo si, perdiendo todas las pujas, quedan 11 jugadores.
-    quedan_si_pierdes = len(plantilla) - len(ventas_sel) + len(clausulas_sel)
+    clausulas_hoy = [row for row in clausulas_sel if row["player_id"] not in programadas]
+    quedan_si_pierdes = len(plantilla) - len(ventas_sel) + len(clausulas_hoy)
     if dias is not None and dias < 1.0 and pares and quedan_si_pierdes >= min(XI_SIZE, len(plantilla)):
         ventas_hoy.extend(venta for venta, _puja in pares)
         pares = []
@@ -1692,7 +1724,7 @@ def _plan_once(
                 * (
                     sum(valores_propios.values())
                     - sum(valores_propios[row["player_id"]] for row in ventas_hoy)
-                    + sum(_valor_mercado(row) or 0 for row in clausulas_sel)
+                    + sum(_valor_mercado(row) or 0 for row in clausulas_hoy)
                 )
             )
             if tope_deuda_conocido
@@ -1776,6 +1808,12 @@ def _plan_once(
         row = ficha["row"]
         impulso = ficha["impulso"]
         mejora = float(ficha["mejora"])
+        if ficha["origen"] == "clause" and _clausula_programada(row):
+            return (
+                "luego",
+                f"Mejora el once en +{mejora:.1f} xP. La cláusula se abre el {_cuando_abre(row)}: "
+                f"reserva {ficha['euros'] / _MILLON:.1f} M€ y págala en cuanto se abra, otro mánager puede adelantarse.",
+            )
         if credito_paron_eur > 0 and ficha["credito_paron"]:
             if credito_con_venta:
                 return "hoy", _texto_credito_con_venta(ficha, dias or 0.0, credito_paron_eur, venta_preparada)
@@ -1866,6 +1904,8 @@ def _plan_once(
                 prevision_7d_pct=ficha["pct"],
             )
         )
+        if _clausula_programada(row):
+            acciones[-1]["abre_at"] = row["abre_at"]
     for position, variable in busca.items():
         if _on(variable):
             gasto += coste_busca
@@ -1974,9 +2014,14 @@ def _plan_once(
         once = []
     mejora = round(puntos_once - float(baseline_puntos), 2)
     nota, veredicto = nota_y_veredicto(mejora, acciones)
-    if hay_urgente:
+    urgentes = [accion for accion in acciones if accion.get("impulso") in {"MUST-BUY", "CHOLLO"}]
+    if any(not accion.get("abre_at") for accion in urgentes):
         veredicto = "Hazlo ya"
         nota = max(nota, 8)
+    elif urgentes:
+        # Solo hay cláusulas que aún no se han abierto: hoy no hay nada que pagar.
+        veredicto = "Recomendable"
+        nota = max(nota, 7)
     manejados = {row["player_id"] for row in ventas_hoy} | ya_en_secuencia
     acciones.extend(_escaparate(manejados))
     orden = {"hoy": 0, "condicional": 1, "luego": 2}

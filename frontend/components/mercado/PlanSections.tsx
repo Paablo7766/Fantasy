@@ -6,6 +6,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { Chevron, Face, TONE, cleanText, compact, money } from "@/components/ui/kit";
+import { opensAt } from "@/lib/core/format";
 import { photoFor, type PhotoIndex } from "@/lib/core/photoIndex";
 import { planBid, planTotals } from "@/lib/mercado/marketAction";
 import type { PlanFichajeAccion, PlanFichajes } from "@/lib/types";
@@ -282,6 +283,7 @@ function planWhy(accion: PlanFichajeAccion, kind: Kind): string {
   if (kind === "puja" || kind === "clausula") {
     if (typeof accion.mejora_neta === "number" && accion.mejora_neta !== 0) parts.push(`${pts(accion.mejora_neta)} a tu once`);
     else if (typeof accion.jornada === "number") parts.push(`${num(accion.jornada)} pts esperados`);
+    if (accion.abre_at) parts.push(`se abre el ${opensAt(accion.abre_at)}`);
     if (trend !== null && trend > 1) parts.push(`sube ~${pct(trend)}${euros ? ` (${compact((euros * trend) / 100, true)})` : ""} en 7 días`);
   } else if (kind === "vende" || kind === "escaparate") {
     if (trend !== null && trend < -1) parts.push(`baja ~${pct(trend)} en 7 días`);
