@@ -51,6 +51,7 @@ SAQUES = {
     15: "2026-12-04 21:00",
     16: "2026-12-11 21:00",
     17: "2026-12-19 14:00",
+    18: "2027-01-02 14:00",
 }
 # Partidos aplazados: (jornada, club, primera jornada en la que ya cuentan como pasado).
 APLAZADOS = [(6, "levante", 10), (6, "athletic", 10), (8, "rayo", 17), (8, "athletic", 17)]
