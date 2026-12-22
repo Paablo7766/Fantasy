@@ -178,7 +178,11 @@ def pull(db: Path | None = None, *, force: bool = False) -> int:
 
 
 def push(db: Path | None = None) -> bool:
-    """Fusiona lo remoto en local y sube la unión. Nunca lanza."""
+    """Fusiona lo remoto en local y sube la unión. Nunca lanza.
+
+    Si lo remoto no se puede leer no se sube nada: tras un despliegue lo local está casi
+    vacío y borraría el histórico. Lo local espera a la siguiente pasada.
+    """
     if not snapshot_remote.enabled():
         return False
     path = db or _db_path()
@@ -188,9 +192,9 @@ def push(db: Path | None = None) -> bool:
         with _lock:
             conn = sqlite_db.connect(path)
             try:
-                remote = _remote_dump()
-                if remote:
-                    merge_into(conn, remote)
+                envelope = snapshot_remote.load_or_raise(KIND, KEY)
+                if envelope:
+                    merge_into(conn, envelope["value"])
                 dump = _dump(conn)
             finally:
                 conn.close()

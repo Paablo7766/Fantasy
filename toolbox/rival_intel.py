@@ -1918,6 +1918,13 @@ class LedgerAuditor:
         if isinstance(data.get("values"), Mapping):
             values = {str(key): value for key, value in data["values"].items() if isinstance(value, Mapping)}
         if keep_existing and stamp.isoformat() in days:
+            if self.persist:
+                # El día puede estar solo en local si la copia falló al guardarlo.
+                from toolbox.caja_rival import leer_remoto, publicar_remoto
+
+                remote = leer_remoto()
+                if remote is None or stamp.isoformat() not in (remote.get("days") or {}):
+                    publicar_remoto({"version": 2, "updated_at": _iso(current), "days": days, "values": values})
             return {"ok": True, "day": stamp.isoformat(), "teams": len(mapped), "skipped": True}
         days[stamp.isoformat()] = mapped
         # Valor de mercado de cada jugador en la misma foto: distingue la subida

@@ -26,12 +26,15 @@ eso se copia también en Supabase (``dashboard_snapshots``, clave
 
 from __future__ import annotations
 
+import logging
 import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger("fantasy.caja_rival")
 
 _MADRID = ZoneInfo("Europe/Madrid")
 
@@ -103,16 +106,30 @@ def leer_remoto() -> dict[str, Any] | None:
 
 
 def publicar_remoto(payload: Mapping[str, Any]) -> bool:
-    """Copia el historial en Supabase. ``False`` sin Supabase o si falla. Nunca lanza."""
+    """Une el historial con el de Supabase y lo guarda. ``False`` sin Supabase o si falla. Nunca lanza.
+
+    Un día que está en los dos se queda como viene en ``payload``. Si lo guardado no se
+    puede leer no se escribe: borraría los días que solo están allí.
+    """
     try:
         from toolbox import snapshot_remote
 
+        if not snapshot_remote.enabled():
+            return False
+        envelope = snapshot_remote.load_or_raise(REMOTO_KIND, REMOTO_CLAVE)
+        previo = envelope["value"] if envelope else None
+        days = fusionar_historial(payload, previo)
+        values: dict[str, dict[str, int]] = {}
+        for (pid, day), value in valores_de_fotos(payload, previo).items():
+            if day in days:
+                values.setdefault(day, {})[pid] = value
         return snapshot_remote.save(
             REMOTO_KIND,
             REMOTO_CLAVE,
-            {"saved_unix": time.time(), "value": dict(payload)},
+            {"saved_unix": time.time(), "value": {**payload, "days": days, "values": values}},
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("No se pudo copiar el historial de cláusulas: %s", exc)
         return False
 
 
