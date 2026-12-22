@@ -39,7 +39,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-TIPOS = {"compra", "venta", "evitar", "equipo"}
+# «observar»: el creador avisa, pero no pide comprar ni vender. Se guarda y no se examina.
+TIPOS = {"compra", "venta", "evitar", "observar", "equipo"}
 CATALOGO_MINIMO = 400  # por debajo, la foto de precios de ese día está a medias
 VALOR_MINIMO = 2_000_000
 VECINOS = 8

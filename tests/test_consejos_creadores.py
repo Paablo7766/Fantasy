@@ -141,3 +141,10 @@ def test_las_primas_a_valor_de_mercado_no_cuentan():
 
 def test_sin_tres_videos_no_hay_categorias():
     assert resumir([_res(4, M, 0, 0), _res(4, M, 0, 0)])["categorias"] == {}
+
+
+def test_observar_se_guarda_y_no_entra_en_el_examen():
+    doc = {"video": {"video_id": "x", "creator": "a", "published_on": DIAS[0]}, "picks": [{**_pick("5", "observar"), "mention": "Uno"}]}
+    assert filas(doc, 0.0)[1][0]["kind"] == "observar"
+    con = examinar(_precios(DIAS), DIAS[1], [_pick("50"), _pick("60", "observar")], 9)
+    assert con["grupos"] == examinar(_precios(DIAS), DIAS[1], [_pick("50")], 9)["grupos"]
