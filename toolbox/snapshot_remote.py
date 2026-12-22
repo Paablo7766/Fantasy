@@ -142,3 +142,19 @@ def load(kind: str, league_dir: str) -> dict[str, Any] | None:
         _last_miss[key] = now
         return None
     return envelope
+
+
+def load_or_raise(kind: str, league_dir: str) -> dict[str, Any] | None:
+    """Sobre guardado, o ``None`` solo si la fila no existe.
+
+    Para quien lee, fusiona y vuelve a guardar: :func:`load` da ``None`` también si la
+    red falla, y guardar encima borraría lo que había. Aquí eso lanza.
+    """
+    key = snapshot_key(kind, league_dir)
+    rows = _get_client().table(TABLE).select("payload").eq("key", key).execute().data or []
+    if not rows:
+        return None
+    envelope = _unpack(str(rows[0].get("payload") or ""))
+    if envelope is None or not isinstance(envelope.get("value"), dict):
+        raise ValueError(f"copia ilegible en {key}")
+    return envelope

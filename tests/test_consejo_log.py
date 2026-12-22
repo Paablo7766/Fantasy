@@ -7,6 +7,9 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
+from toolbox import consejo_log, snapshot_remote
 from toolbox.consejo_log import consejo_de, registrar, segunda_oferta
 
 ANTES = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
@@ -106,3 +109,98 @@ def test_el_once_se_reescribe_antes_del_saque_y_despues_no(tmp_path: Path) -> No
     cuerpo = json.loads(raw)
     assert cuerpo["jornada"] == 13
     assert cuerpo["xi"][0]["player_id"] == "cambiado"
+
+
+# ── Copia en Supabase cuando faltan las tablas ───────────────────────────
+
+
+class _Tabla:
+    """Lo justo de Supabase: una fila por clave, con fallos a voluntad."""
+
+    def __init__(self, base: "_Base") -> None:
+        self.base = base
+        self.fila: dict | None = None
+
+    def select(self, *_a):
+        return self
+
+    def eq(self, _col, clave):
+        self.clave = clave
+        return self
+
+    def upsert(self, fila, **_kw):
+        self.fila = fila
+        return self
+
+    def execute(self):
+        if self.fila is not None:
+            if self.base.falla_escritura:
+                raise ConnectionError("sin red")
+            self.base.filas[self.fila["key"]] = self.fila["payload"]
+            return type("R", (), {"data": []})
+        if self.base.falla_lectura:
+            raise ConnectionError("sin red")
+        payload = self.base.filas.get(self.clave)
+        return type("R", (), {"data": [{"payload": payload}] if payload is not None else []})
+
+
+class _Base:
+    def __init__(self) -> None:
+        self.filas: dict[str, str] = {}
+        self.falla_lectura = self.falla_escritura = False
+
+    def table(self, _nombre):
+        return _Tabla(self)
+
+
+@pytest.fixture
+def base(monkeypatch):
+    fake = _Base()
+    snapshot_remote._reset_for_tests()
+    monkeypatch.setattr(snapshot_remote, "_client_factory", lambda: fake)
+    monkeypatch.setattr(consejo_log, "_pendientes", [])
+    yield fake
+    snapshot_remote._reset_for_tests()
+
+
+def _evento(huella: str) -> dict:
+    return {"league_id": "1", "day": "2026-12-22", "kind": "plan", "fingerprint": huella, "stored_at": 1.0, "payload": {}}
+
+
+def _huellas(base: _Base) -> list[str]:
+    return [p["fingerprint"] for p in snapshot_remote._unpack(base.filas["advice:journal"])["value"]["planes"]]
+
+
+def test_un_fallo_de_lectura_no_borra_el_diario_y_el_consejo_se_sube_despues(base) -> None:
+    consejo_log._push_blob([_evento("a")])
+    consejo_log._push_blob([_evento("b")])
+    base.falla_lectura = True
+    consejo_log._push_blob([_evento("c")])
+    assert _huellas(base) == ["a", "b"]
+    base.falla_lectura = False
+    consejo_log._push_blob([_evento("d")])  # sin esperar los 30 s de la lectura normal
+    assert _huellas(base) == ["a", "b", "c", "d"]
+
+
+def test_un_fallo_reciente_de_otra_lectura_tampoco_lo_borra(base) -> None:
+    consejo_log._push_blob([_evento("a")])
+    base.falla_lectura = True
+    assert snapshot_remote.load("advice", "journal") is None
+    base.falla_lectura = False
+    consejo_log._push_blob([_evento("b")])
+    assert _huellas(base) == ["a", "b"]
+
+
+def test_una_copia_ilegible_no_se_pisa(base) -> None:
+    base.filas["advice:journal"] = "esto no es una copia"
+    consejo_log._push_blob([_evento("a")])
+    assert base.filas["advice:journal"] == "esto no es una copia"
+
+
+def test_si_falla_la_escritura_se_reintenta_con_el_siguiente(base) -> None:
+    base.falla_escritura = True
+    consejo_log._push_blob([_evento("a")])
+    base.falla_escritura = False
+    consejo_log._push_blob([_evento("b")])
+    assert _huellas(base) == ["a", "b"]
+    assert consejo_log._pendientes == []

@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +29,10 @@ logger = logging.getLogger("fantasy.consejo_log")
 
 TABLE_PLAN = "advice_events"
 TABLE_XI = "xi_locks"
+# Consejos que no se pudieron subir: van con el siguiente guardado.
+_pendientes: list[dict[str, Any]] = []
+_PENDIENTES_MAXIMOS = 200
+_blob_lock = threading.Lock()
 SEASON = "2026/27"
 _TIPOS = {"PUJA", "CLAUSULAZO", "VENDE", "VENDER HOY"}
 
@@ -372,9 +377,21 @@ def _push_tables(events: list[dict[str, Any]]) -> None:
 
 
 def _push_blob(events: list[dict[str, Any]]) -> None:
+    """Añade los consejos al sobre. Si no se puede leer lo que hay, no lo pisa."""
+    with _blob_lock:
+        cola = [*_pendientes, *events]
+        try:
+            subido = _fusionar_blob(cola)
+        except Exception as exc:  # noqa: BLE001 — el tablero no depende de este cuaderno
+            logger.warning("No se pudo leer el diario de consejos; quedan %d en espera: %s", len(cola), exc)
+            subido = False
+        _pendientes[:] = [] if subido else cola[-_PENDIENTES_MAXIMOS:]
+
+
+def _fusionar_blob(events: list[dict[str, Any]]) -> bool:
     from toolbox import snapshot_remote
 
-    envelope = snapshot_remote.load("advice", "journal")
+    envelope = snapshot_remote.load_or_raise("advice", "journal")
     value = dict(envelope.get("value") or {}) if isinstance(envelope, dict) else {}
     planes = [row for row in value.get("planes") or [] if isinstance(row, dict)]
     onces = {str(row.get("fingerprint")): row for row in value.get("onces") or [] if isinstance(row, dict)}
@@ -391,7 +408,7 @@ def _push_blob(events: list[dict[str, Any]]) -> None:
         if previa is not None and float(previa.get("stored_at") or 0) >= float(event["stored_at"]):
             continue
         onces[event["fingerprint"]] = event
-    snapshot_remote.save(
+    return snapshot_remote.save(
         "advice",
         "journal",
         {"saved_unix": time.time(), "value": {"planes": planes, "onces": list(onces.values())}},
