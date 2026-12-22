@@ -13,7 +13,8 @@ recalcula entero cada vez. Reglas fijadas el 22-dic-2026, antes de ver ningún r
 - App: puja si el último plan guardado antes del cierre (48 h como mucho) lo pide, con la
   cifra que enseña la pantalla. Creadores: pujan si lo último que dijeron en 7 días, en vídeos
   de antes de ese día, es «compra» sin nadie en contra ni en duda; valor más su prima.
-  Regla simple: puja por lo que más sube, valor más seis veces la subida diaria.
+  Regla simple: puja por lo que más sube, valor más seis veces la subida diaria, desde
+  VALOR_MINIMO (sin ese suelo se llenaba de jugadores a precio mínimo; añadido tras la prueba).
 - Se gana si la puja supera lo que se pagó de verdad, o si nadie compró. Se paga la puja propia.
 - Dinero: valor 9 días después menos lo pagado. Puntos: la jornada siguiente a la compra,
   frente a jugadores de la misma posición y precio parecido. No se mezclan.
@@ -38,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts.consejos_creadores import (  # noqa: E402
+    VALOR_MINIMO,
     Precios,
     _m,
     _mas,
@@ -127,7 +129,7 @@ def ordenes_regla(subastas: list[Subasta], subida: dict[str, dict[str, float]]) 
     out = []
     for s in subastas:
         sube = subida.get(s.dia, {}).get(s.pid, 0.0)
-        if sube > 0:
+        if sube > 0 and s.valor >= VALOR_MINIMO:
             out.append(Orden(s, max(s.pide, s.valor + round(VECES_SUBIDA * sube)), (-sube,)))
     return out
 
@@ -160,9 +162,11 @@ def cesta(ordenes: list[Orden], presupuesto: int = PRESUPUESTO) -> tuple[list[Or
 def dinero(o: Orden, precios: Precios, buenos: set[str]) -> tuple[int, float | None] | None:
     """``(ganancia neta, exceso frente a parecidos)`` a DIAS días. None si aún no ha vencido."""
     venta = dia_de_venta(buenos, o.subasta.dia, DIAS)
-    final = precios.get(o.subasta.pid, {}).get(venta or "")
-    if final is None:
+    if venta is None:
         return None
+    # Quien sale del catálogo se queda en su último precio: si no, la semana no cerraría nunca.
+    conocidos = [d for d in precios.get(o.subasta.pid, {}) if d <= venta]
+    final = precios[o.subasta.pid][max(conocidos)] if conocidos else o.subasta.valor
     ventana = dia_de_compra(buenos, o.subasta.dia)
     fin = dia_de_venta(buenos, ventana[1], DIAS) if ventana else None
     mov = movimientos(precios, *ventana, fin) if ventana and fin else {}
@@ -301,7 +305,8 @@ def main() -> int:
             celdas.append(f"{total} ({len(vencidas)}/{len(compras)})" + ("" if cerrada else " abierta"))
             for o, d in medidas:
                 j = jornada_siguiente(o.subasta.cierre)
-                valores = {p: s[o.subasta.dia] for p, s in precios.items() if o.subasta.dia in s}
+                foto = max((d for d in buenos if d <= o.subasta.dia), default="")
+                valores = {p: s[foto] for p, s in precios.items() if foto in s}
                 pts = puntos(o, tablas[j], valores) if j else None
                 if pts:
                     difs[lado][sem].append(pts[1])

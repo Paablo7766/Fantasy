@@ -61,8 +61,8 @@ def test_si_cambia_a_venta_ya_no_se_compra():
 
 
 def test_la_regla_simple_solo_puja_por_lo_que_sube():
-    subida = {"2026-12-02": {"1": M, "2": -M}}
-    assert [(o.subasta.pid, o.puja) for o in ordenes_regla([_s("1"), _s("2"), _s("3")], subida)] == [("1", 16 * M)]
+    subida = {"2026-12-02": {"1": M, "2": -M, "4": M}}
+    assert [(o.subasta.pid, o.puja) for o in ordenes_regla([_s("1"), _s("2"), _s("3"), _s("4", valor=M)], subida)] == [("1", 16 * M)]
 
 
 def test_cesta_presupuesto_perdidas_y_repetidos():
@@ -84,6 +84,11 @@ def test_dinero_descuenta_lo_pagado_y_no_adelanta_lo_abierto():
     precios = {"1": {"2026-12-02": 10 * M, "2026-12-11": 15 * M}}
     assert dinero(Orden(_s(), 12 * M, ()), precios, {"2026-12-02", "2026-12-11"}) == (3 * M, None)
     assert dinero(Orden(_s(), 12 * M, ()), precios, {"2026-12-02", "2026-12-10"}) is None
+
+
+def test_quien_sale_del_catalogo_se_queda_en_su_ultimo_precio():
+    precios = {"1": {"2026-12-02": 10 * M, "2026-12-05": 9 * M}}
+    assert dinero(Orden(_s(), 12 * M, ()), precios, {"2026-12-02", "2026-12-11"}) == (-3 * M, None)
 
 
 def _jug(pid, equipo, pts, pos=2):
