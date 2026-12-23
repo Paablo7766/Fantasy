@@ -1161,6 +1161,9 @@ def apply_own_intel(
         else:
             home_key, away_key = normalize_club(fixture.opponent), club_key
         odds_bundle = (match_odds or {}).get(f"{home_key}|{away_key}")
+        if isinstance(odds_bundle, dict) and odds_bundle.get("source") == "simulated":
+            # El propio Poisson puesto como cuota no es mercado: contarlo ponía «con cuotas».
+            odds_bundle = None
         home_roll = resolve_rolling_window(team if fixture.home else opp, team_rolling, home_key)
         away_roll = resolve_rolling_window(opp if fixture.home else team, team_rolling, away_key)
         odds_1x2 = odds_bundle.get("odds_1x2") if isinstance(odds_bundle, dict) else None
