@@ -76,31 +76,33 @@ class OnceSinPostura(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.neutral = _xi(optimize_from_documents(_squads(None), _trends()))
 
-    def _con_techo(self) -> dict:
-        solved = optimize_from_documents(_squads(-136), _trends(), posture=REMONTADA_POSTURE)
-        return {**solved, "saved_lineup": {"xi": []}}
-
     def test_el_techo_si_cambiaria_este_once(self) -> None:
         self.assertNotIn("DEL-3", self.neutral)
-        self.assertIn("DEL-3", _xi(self._con_techo()))
+        con_techo = optimize_from_documents(_squads(-136), _trends(), posture=REMONTADA_POSTURE)
+        self.assertIn("DEL-3", _xi(con_techo))
 
-    def test_el_once_no_depende_de_la_distancia_al_lider(self) -> None:
+    def test_sin_once_en_la_foto_no_depende_de_la_distancia_al_lider(self) -> None:
         for gap in (-136, -5, 10, None):
             with self.subTest(gap=gap):
                 board = {"squads": _squads(gap), "trends": _trends()}
-                optimize = server._enrich_board_optimize(board, "L", fresh=True)["optimize"]
+                optimize = server._enrich_board_optimize(board, "L")["optimize"]
                 self.assertEqual(_xi(optimize), self.neutral)
                 self.assertEqual(optimize["posture"]["name"], "neutro")
 
-    def test_un_once_guardado_con_techo_se_resuelve_de_nuevo(self) -> None:
-        board = {"squads": _squads(-136), "trends": _trends(), "optimize": self._con_techo()}
-        for leer in (
-            lambda: server._enrich_board_optimize(board, "L"),
-            lambda: server._board_with_fresh_titularity(board),
-        ):
-            optimize = leer()["optimize"]
-            self.assertEqual(_xi(optimize), self.neutral)
-            self.assertEqual(optimize["saved_lineup"], {"xi": []})
+    def test_con_once_guardado_el_objetivo_de_cada_fila_es_su_xp(self) -> None:
+        """El plan compara los clausulazos con ese ``objective``."""
+        guardado = optimize_from_documents(_squads(None), _trends())
+        for gap in (-136, -5, 10, None):
+            board = {"squads": _squads(gap), "trends": _trends(), "optimize": guardado}
+            for leer in (
+                lambda: server._enrich_board_optimize(board, "L"),
+                lambda: server._board_with_fresh_titularity(board),
+            ):
+                with self.subTest(gap=gap):
+                    optimize = leer()["optimize"]
+                    self.assertEqual(_xi(optimize), self.neutral)
+                    for row in optimize["xi"]:
+                        self.assertEqual(row["objective"], row["jornada_ev"])
 
 
 if __name__ == "__main__":
