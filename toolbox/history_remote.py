@@ -46,6 +46,9 @@ TABLES = (
     # perdía en cada despliegue y desde el 15-nov no se podía medir. ~165
     # filas al día, unos 5 kB comprimidos.
     "player_signal_log",
+    # Previsiones de top 4 de antes del cierre (``top4_log``): sin ellas no se
+    # puede medir el acierto y Render las perdía en cada despliegue.
+    "top4_forecasts",
 )
 # Ediciones congeladas: la primera guardada manda, nunca se reescribe.
 KEEP_FIRST = {"previa_snapshots"}
@@ -82,6 +85,10 @@ def _dump(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def _better(remote: dict[str, Any], local: dict[str, Any]) -> bool:
     """¿La fila remota debe sustituir a la local con la misma clave?"""
+    # Previsión de top 4: manda la foto del tablero más nueva, no quién escribió último.
+    if remote.get("photo_at") and local.get("photo_at") and "payload" in remote and "jornada" in remote:
+        if remote["photo_at"] != local["photo_at"]:
+            return str(remote["photo_at"]) > str(local["photo_at"])
     if "actual_points" in remote:
         from toolbox.marcador import evaluacion_prematura
 
@@ -175,6 +182,12 @@ def pull(db: Path | None = None, *, force: bool = False) -> int:
         except Exception as exc:  # noqa: BLE001 — sin copia remota el informe sigue
             logger.warning("No se pudo traer el histórico de Supabase: %s", exc)
             return 0
+
+
+def push_background(db: Path | None = None) -> None:
+    """:func:`push` sin hacer esperar a la petición que lo pide. Nunca lanza."""
+    if snapshot_remote.enabled():
+        threading.Thread(target=push, args=(db,), name="history-push", daemon=True).start()
 
 
 def push(db: Path | None = None) -> bool:

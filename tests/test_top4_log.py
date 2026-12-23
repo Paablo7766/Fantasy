@@ -1,8 +1,12 @@
 import json
 import sqlite3
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
 
+from toolbox import history_remote, snapshot_remote
 from toolbox.top4_log import evaluar, freeze_forecast
 
 NOW = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
@@ -64,6 +68,79 @@ class Log(unittest.TestCase):
         out = evaluar(rounds(), conn=self.db)
         self.assertEqual(out["n"], 0)
         self.assertIsNone(out["brier"])
+
+
+class Remoto(unittest.TestCase):
+    """La copia en Supabase, simulada en memoria: aquí no se sale a la red."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.remote: dict = {}
+        self.broken = False
+
+        def load(kind, key):
+            if self.broken:
+                raise OSError("sin red")
+            return self.remote.get((kind, key))
+
+        def load_soft(kind, key):
+            return None if self.broken else self.remote.get((kind, key))
+
+        def save(kind, key, envelope):
+            self.remote[(kind, key)] = json.loads(json.dumps(envelope))
+            return True
+
+        for target, name, fake in (
+            (snapshot_remote, "enabled", lambda: True),
+            (snapshot_remote, "load_or_raise", load),
+            (snapshot_remote, "load", load_soft),
+            (snapshot_remote, "save", save),
+            (history_remote, "push_background", history_remote.push),
+            (history_remote, "PULL_EVERY_SECONDS", 0.0),
+        ):
+            patcher = mock.patch.object(target, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def disk(self, name):
+        """Un disco nuevo, como el de Render tras un despliegue."""
+        path = Path(self.tmp.name) / f"{name}.sqlite"
+        patcher = mock.patch("toolbox.top4_log._db_path", lambda: path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def freeze(self, photo, base=40):
+        return freeze_forecast(race(base), rounds(), kickoff=KICK, photo_at=photo, now=NOW)
+
+    def remote_photos(self):
+        table = self.remote[(history_remote.KIND, history_remote.KEY)]["value"]["top4_forecasts"]
+        index = table["columns"].index("photo_at")
+        return [row[index] for row in table["rows"]]
+
+    def test_sobrevive_al_despliegue(self):
+        self.disk("antes")
+        self.assertTrue(self.freeze("2026-11-12T10:00:00+00:00")["wrote"])
+        self.disk("despues")
+        self.assertEqual(evaluar({13: {n: 40 + i for i, n in enumerate(NAMES)}})["n"], 10)
+
+    def test_una_foto_mas_vieja_no_pisa_la_remota(self):
+        self.disk("antes")
+        self.freeze("2026-11-12T11:00:00+00:00")
+        self.disk("despues")
+        self.assertFalse(self.freeze("2026-11-12T10:00:00+00:00")["wrote"])
+        self.assertEqual(self.remote_photos(), ["2026-11-12T11:00:00+00:00"])
+
+    def test_con_la_lectura_caida_no_borra_y_gana_la_foto_nueva(self):
+        self.disk("antes")
+        self.freeze("2026-11-12T11:00:00+00:00")
+        self.disk("despues")
+        self.broken = True
+        self.assertTrue(self.freeze("2026-11-12T10:00:00+00:00")["wrote"])
+        self.assertEqual(self.remote_photos(), ["2026-11-12T11:00:00+00:00"])
+        self.broken = False
+        history_remote.push(Path(self.tmp.name) / "despues.sqlite")
+        self.assertEqual(self.remote_photos(), ["2026-11-12T11:00:00+00:00"])
 
 
 if __name__ == "__main__":
