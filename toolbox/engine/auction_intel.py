@@ -639,8 +639,10 @@ def prob_ganar_prima(prima: float, curva: tuple[tuple[float, float], ...] | None
     Es P(superar el precio | otro compra): la curva sale solo de compras hechas,
     no cuenta que quizá nadie puje. En los objetivos del plan sale optimista
     (medido el 23-dic-2026: 61 % frente a 15 de 39 con comprador; 60 % frente a
-    25 de 49 contando las que quedaron sin comprador). Una curva solo de subastas
-    de LaLiga, con o sin la parte «sin comprador», no la mejoró fuera de muestra.
+    25 de 49 contando las que quedaron sin comprador). Sigue sin corregir: la
+    curva solo de subastas de LaLiga sumando «sin comprador» por tramo de valor
+    empeoró; sin sumarlo bajó algo el Brier, pero no acercó la media a la
+    frecuencia y no era la candidata fijada de antemano.
     """
     puntos = curva or CURVA_PRIMAS_PRIOR
     if prima <= puntos[0][0]:
