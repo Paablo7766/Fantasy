@@ -634,7 +634,14 @@ def curva_para_jugador(
 
 
 def prob_ganar_prima(prima: float, curva: tuple[tuple[float, float], ...] | None = None) -> float:
-    """Probabilidad de ganar la subasta pujando ``valor × (1 + prima)``, interpolada en la curva."""
+    """Probabilidad de ganar la subasta pujando ``valor × (1 + prima)``, interpolada en la curva.
+
+    Es P(superar el precio | otro compra): la curva sale solo de compras hechas,
+    no cuenta que quizá nadie puje. En los objetivos del plan sale optimista
+    (medido el 23-dic-2026: 61 % frente a 15 de 39 con comprador; 60 % frente a
+    25 de 49 contando las que quedaron sin comprador). Una curva solo de subastas
+    de LaLiga, con o sin la parte «sin comprador», no la mejoró fuera de muestra.
+    """
     puntos = curva or CURVA_PRIMAS_PRIOR
     if prima <= puntos[0][0]:
         return puntos[0][1]
