@@ -93,7 +93,7 @@ const SOURCE_META: Record<string, { label: string; group: string; impacts: strin
     impacts: ["Multiplicador jp en proyección"],
   },
   laliga_odds: {
-    label: "Cuotas de partido (Pinnacle)",
+    label: "Cuotas de partido",
     group: "Forma y calendario",
     impacts: ["λ de goles y portería a cero", "own_expected_points"],
   },

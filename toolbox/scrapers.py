@@ -17,7 +17,7 @@ import os
 import re
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -150,6 +150,11 @@ ODDS_LOOKAHEAD_SECONDS = 21 * 24 * 3600
 ODDS_LOOKAHEAD_DAYS = 10
 # Cuotas por partido = una consulta cada una; el plan gratuito da 250 al mes.
 ODDSPAPI_MAX_FIXTURES = 12
+# Repetir los 10 partidos cada 6 h gastó 183 consultas en 17 días de diciembre.
+# Lejos del saque la cuota apenas se mueve: cada tres días; en los tres últimos, cada 12 h.
+ODDSPAPI_FAR_SECONDS = 3 * 24 * 3600
+ODDSPAPI_FAR_TTL = 72 * 3600.0
+ODDSPAPI_NEAR_TTL = 12 * 3600.0
 PREFERRED_BOOKMAKER = "pinnacle"
 LALIGA_ODDS_SIM_CACHE_KEY = "laliga_odds_sim:v1"
 # Cuotas simuladas = el Poisson propio puesto como si fuera mercado. Sirven para
@@ -290,8 +295,15 @@ def _oddspapi_url(path: str, **params: Any) -> str:
     return f"{ODDSPAPI_BASE}{path}?{urllib.parse.urlencode(query)}"
 
 
-def oddspapi_fixtures_url(now: datetime) -> str:
-    """Partidos de LaLiga entre hoy y ``ODDS_LOOKAHEAD_DAYS`` días."""
+def oddspapi_fixtures_url(now: datetime, *, first_kickoff: datetime | None = None) -> str:
+    """Partidos de LaLiga en ``ODDS_LOOKAHEAD_DAYS`` días desde hoy o desde la próxima jornada.
+
+    En un parón la jornada queda más allá de diez días y la ventana desde hoy sale
+    vacía (404): el 23-dic no había cuotas de la J18, que empezaba el 2 de enero y ya
+    las tenía. Se empieza un día antes del próximo saque, por si el estimado llega tarde.
+    """
+    if first_kickoff is not None:
+        now = max(now, first_kickoff - timedelta(days=1))
     end = now + timedelta(days=ODDS_LOOKAHEAD_DAYS)
     return _oddspapi_url(
         "/fixtures",
@@ -475,6 +487,8 @@ def _american_to_decimal(value: Any) -> float | None:
         text = value.strip().replace("−", "-")
         if not text:
             return None
+        if text.upper() in {"EVEN", "EV"}:
+            return 2.0
         try:
             number = float(text)
         except ValueError:
@@ -594,27 +608,179 @@ def parse_sportsgameodds_payload(payload: Any, *, now: datetime | None = None) -
     return index
 
 
+# ESPN publica en su marcador las cuotas de DraftKings, sin clave ni cupo. Solo
+# admite un día por consulta (un rango responde 400).
+ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard"
+ESPN_MAX_DAYS = 8
+# El saque estimado es el viernes: la jornada real cae entre ese día y el martes.
+_ESPN_ESTIMATED_SPAN = 5
+
+
+@dataclass(frozen=True)
+class UpcomingMatch:
+    """Próximo partido de un club: el único al que el modelo aplica cuotas."""
+
+    kickoff: datetime | None
+    estimated: bool = False
+
+
+def upcoming_matches(fixtures_by_club: dict[str, Any], now: datetime) -> dict[str, UpcomingMatch]:
+    """``local|visitante`` → próximo partido aún sin empezar según el calendario."""
+    found: dict[str, UpcomingMatch] = {}
+    for club_key, fixture in (fixtures_by_club or {}).items():
+        home, away = _fixture_home_away_keys(club_key, fixture)
+        if not home or not away:
+            continue
+        kickoff = _kickoff({"startTime": getattr(fixture, "kickoff", None)})
+        if kickoff is not None and kickoff <= now:
+            continue
+        found[f"{home}|{away}"] = UpcomingMatch(kickoff, bool(getattr(fixture, "estimado", False)))
+    return found
+
+
+def espn_scoreboard_urls(matches: Iterable[UpcomingMatch], now: datetime) -> list[str]:
+    days: set[str] = set()
+    for match in matches:
+        if match.kickoff is None:
+            continue
+        for offset in range(_ESPN_ESTIMATED_SPAN if match.estimated else 1):
+            day = match.kickoff + timedelta(days=offset)
+            if day.date() >= now.date():
+                days.add(day.strftime("%Y%m%d"))
+    return [f"{ESPN_SCOREBOARD_URL}?dates={day}" for day in sorted(days)[:ESPN_MAX_DAYS]]
+
+
+def _espn_price(side: Any) -> tuple[float | None, float | None]:
+    """Cuota decimal y línea vigentes; si no hay, las de apertura."""
+    for moment in ("close", "open"):
+        quote = side.get(moment) if isinstance(side, dict) else None
+        if not isinstance(quote, dict):
+            continue
+        price = _american_to_decimal(quote.get("odds"))
+        if price is not None:
+            line = quote.get("line")
+            return price, _sgo_line(line.lstrip("ouOU") if isinstance(line, str) else line)
+    return None, None
+
+
+def parse_espn_payload(payload: Any, *, now: datetime | None = None) -> dict[str, dict[str, Any]]:
+    """Marcador de ESPN → índice ``local|visitante`` con el 1X2 y el más/menos 2,5.
+
+    Los partidos terminados conservan sus cuotas: solo entran los que no han empezado.
+    """
+    moment = now or datetime.now(timezone.utc)
+    events = payload.get("events") if isinstance(payload, dict) else None
+    index: dict[str, dict[str, Any]] = {}
+    for event in events if isinstance(events, list) else []:
+        if not isinstance(event, dict):
+            continue
+        state = ((event.get("status") or {}).get("type") or {}).get("state")
+        kickoff = _kickoff({"startTime": event.get("date")})
+        if state != "pre" or kickoff is None or kickoff <= moment:
+            continue
+        competition = next((c for c in event.get("competitions") or [] if isinstance(c, dict)), {})
+        teams = {
+            side.get("homeAway"): (side.get("team") or {}).get("displayName")
+            for side in competition.get("competitors") or []
+            if isinstance(side, dict)
+        }
+        home_name, away_name = teams.get("home"), teams.get("away")
+        if not isinstance(home_name, str) or not isinstance(away_name, str):
+            continue
+        for odds in competition.get("odds") or []:
+            moneyline = odds.get("moneyline") if isinstance(odds, dict) else None
+            if not isinstance(moneyline, dict):
+                continue
+            home, draw, away = (_espn_price(moneyline.get(side))[0] for side in ("home", "draw", "away"))
+            if home is None or draw is None or away is None:
+                continue
+            total = odds.get("total") if isinstance(odds.get("total"), dict) else {}
+            over, over_line = _espn_price(total.get("over"))
+            under, under_line = _espn_price(total.get("under"))
+            # El modelo solo entiende el 2,5; con un gran favorito la línea es 3,5.
+            has_25 = over is not None and under is not None and over_line == under_line == 2.5
+            key = match_odds_key(home_name, away_name)
+            row = MatchOddsBundle(
+                match_key=key,
+                odds_1x2=(home, draw, away),
+                odds_ou25=(over, under) if has_25 else None,
+                source="espn",
+            ).as_dict()
+            row["kickoff"] = kickoff.isoformat()
+            index[key] = row
+            break
+    return index
+
+
+def _fetch_espn(
+    client: ExternalClient,
+    *,
+    matches: dict[str, UpcomingMatch],
+    ttl: float,
+    fresh: bool,
+    now: datetime,
+) -> tuple[dict[str, dict[str, Any]], bool, str | None]:
+    """Cuotas de los partidos pedidos. Se para en cuanto los tiene todos."""
+    index: dict[str, dict[str, Any]] = {}
+    cached_flags: list[bool] = []
+    last_error: str | None = None
+    for url in espn_scoreboard_urls(matches.values(), now):
+        try:
+            payload, cached = client.get_json(url, ttl=ttl, fresh=fresh)
+        except ExternalHttpError as exc:
+            last_error = f"espn: {exc}"
+            continue
+        cached_flags.append(cached)
+        index.update({key: row for key, row in parse_espn_payload(payload, now=now).items() if key in matches})
+        if len(index) == len(matches):
+            break
+    return index, all(cached_flags), None if index else (last_error or "espn_sin_cuotas")
+
+
 def _fetch_oddspapi(
     client: ExternalClient,
     *,
     ttl: float,
     fresh: bool,
     now: datetime,
+    matches: dict[str, UpcomingMatch] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], bool, str | None]:
     if not _oddspapi_key():
         return {}, False, None
+    wanted = matches or {}
+    first = min((m.kickoff for m in wanted.values() if m.kickoff is not None), default=None)
     try:
-        listed, listed_cached = client.get_json(oddspapi_fixtures_url(now), ttl=ttl, fresh=fresh)
+        listed, listed_cached = client.get_json(
+            oddspapi_fixtures_url(now, first_kickoff=first),
+            ttl=max(ttl, ODDSPAPI_NEAR_TTL) if ttl > 0 else ttl,
+            fresh=fresh,
+        )
     except ExternalHttpError as exc:
-        return {}, False, str(exc)
+        return {}, False, f"oddspapi: {exc}"
+    if wanted and isinstance(listed, list):
+        # Cada partido cuesta una consulta del cupo: solo los que el modelo usa.
+        listed = [
+            row
+            for row in listed
+            if isinstance(row, dict)
+            and match_odds_key(str(row.get("participant1Name") or ""), str(row.get("participant2Name") or "")) in wanted
+        ]
     with_odds: list[dict[str, Any]] = []
     cached_flags = [listed_cached]
     last_error: str | None = None
     for fixture in oddspapi_upcoming_fixtures(listed, now):
+        kickoff = _kickoff(fixture)
+        far = kickoff is not None and (kickoff - now).total_seconds() > ODDSPAPI_FAR_SECONDS
         try:
-            odds, cached = client.get_json(oddspapi_odds_url(fixture["fixtureId"]), ttl=ttl, fresh=fresh)
+            odds, cached = client.get_json(
+                oddspapi_odds_url(fixture["fixtureId"]),
+                ttl=max(ttl, ODDSPAPI_FAR_TTL if far else ODDSPAPI_NEAR_TTL) if ttl > 0 else ttl,
+                fresh=fresh,
+            )
         except ExternalHttpError as exc:
-            last_error = str(exc)
+            last_error = f"oddspapi: {exc}"
+            if exc.code == "rate_limited":
+                break  # cupo agotado: insistir también cuenta; el resto lo pone ESPN
             continue
         if isinstance(odds, dict):
             with_odds.append(
@@ -662,33 +828,52 @@ def load_laliga_match_odds(
     fresh: bool,
     league_avg_xg: float = 1.32,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    """Ingesta cuotas LaLiga (OddsPapi, SportsGameOdds o simulación) con caché de 6 h."""
+    """Cuotas de LaLiga: OddsPapi y, partido a partido, lo que falte de ESPN o SportsGameOdds.
+
+    Sin ninguna se devuelven las simuladas, que el modelo no trata como mercado.
+    """
     moment = datetime.now(timezone.utc)
-    oddspapi_index, oddspapi_cached, oddspapi_error = _fetch_oddspapi(client, ttl=ttl, fresh=fresh, now=moment)
-    sgo_index, sgo_cached, sgo_error = _fetch_sportsgameodds(client, ttl=ttl, fresh=fresh, now=moment)
-    index = dict(oddspapi_index)
-    filled = False
-    for key, row in sgo_index.items():
-        if key not in index:
-            index[key] = row
-            filled = True
-    sources = []
-    cached_flags = []
-    if oddspapi_index:
-        sources.append("oddspapi")
-        cached_flags.append(oddspapi_cached)
-    if filled:
-        sources.append("sportsgameodds")
-        cached_flags.append(sgo_cached)
+    matches = upcoming_matches(fixtures_by_club, moment)
+    index: dict[str, dict[str, Any]] = {}
+    sources: list[str] = []
+    cached_flags: list[bool] = []
+    errors: list[str] = []
+
+    def add(name: str, fetched: tuple[dict[str, dict[str, Any]], bool, str | None]) -> None:
+        rows, cached, error = fetched
+        new = {key: row for key, row in rows.items() if key not in index}
+        if new:
+            index.update(new)
+            sources.append(name)
+            cached_flags.append(cached)
+        if error:
+            errors.append(error)
+
+    def missing() -> dict[str, UpcomingMatch]:
+        return {key: match for key, match in matches.items() if key not in index}
+
+    add("oddspapi", _fetch_oddspapi(client, ttl=ttl, fresh=fresh, now=moment, matches=matches))
+    if missing():
+        add("espn", _fetch_espn(client, matches=missing(), ttl=ttl, fresh=fresh, now=moment))
+    if missing() or not index:
+        add("sportsgameodds", _fetch_sportsgameodds(client, ttl=ttl, fresh=fresh, now=moment))
     if index:
+        # Con respaldo o con huecos la fuente vale, pero se dice qué ha pasado.
+        notes = []
+        if sources != ["oddspapi"]:
+            notes.append("respaldo " + "+".join(name for name in sources if name != "oddspapi"))
+        if missing():
+            notes.append(f"{len(missing())} partidos sin cuotas")
+        if notes and errors:
+            notes.append(errors[0])
         return index, {
             "ok": True,
             "count": len(index),
-            "error": None,
-            "from_cache": all(cached_flags) if cached_flags else False,
+            "error": "; ".join(notes) or None,
+            "from_cache": all(cached_flags),
             "source": "+".join(sources),
         }
-    api_error = oddspapi_error or sgo_error or "sin_api_key"
+    api_error = "; ".join(errors) or "sin_api_key"
 
     if not fresh and ttl > 0:
         cached_sim = client._cache.get_json(LALIGA_ODDS_SIM_CACHE_KEY)

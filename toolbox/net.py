@@ -2440,6 +2440,8 @@ EXTERNAL_HOSTS = frozenset(
         "transfermarkt-api.fly.dev",
         "api.oddspapi.io",
         "api.sportsgameodds.com",
+        # Cuotas de respaldo, sin clave.
+        "site.api.espn.com",
         # Respaldo de Understat (toolbox/stats_fallback.py).
         "www.fotmob.com",
         "data.fotmob.com",
@@ -2822,7 +2824,8 @@ class ExternalClient:
         # Transfermarkt tenía 6 intentos de 45 s cada uno: 4,5 min por nombre.
         # Con el cortacircuitos por encima basta con 2: uno normal y un
         # reintento corto. La caché de 24 h sigue sirviendo lo que haya.
-        max_attempts = 2 if is_transfermarkt else 4
+        # OddsPapi cuenta también las rechazadas: insistir gasta cupo mensual.
+        max_attempts = 2 if is_transfermarkt or "oddspapi.io" in url else 4
         while attempt < max_attempts:
             self._acquire_if_needed(url)
             try:

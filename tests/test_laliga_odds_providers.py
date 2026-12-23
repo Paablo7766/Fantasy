@@ -6,7 +6,9 @@ from datetime import datetime, timezone
 
 import pytest
 
+from toolbox import scrapers
 from toolbox.matching import normalize_club
+from toolbox.net import ExternalHttpError
 from toolbox.scrapers import (
     oddspapi_fixtures_url,
     oddspapi_odds_url,
@@ -15,6 +17,7 @@ from toolbox.scrapers import (
     parse_sportsgameodds_payload,
     sportsgameodds_events_url,
 )
+from toolbox.understat import FixtureInfo
 
 
 @pytest.mark.parametrize(
@@ -192,3 +195,176 @@ def test_sportsgameodds_drops_started_matches_and_prefers_pinnacle() -> None:
     index = parse_sportsgameodds_payload({"data": [started, upcoming]}, now=NOW)
     assert list(index) == ["getafe|elche"]
     assert index["getafe|elche"]["odds_1x2"][0] == 2.0
+
+
+# --- Parón, cupo agotado y respaldo de ESPN -----------------------------------
+
+BREAK_NOW = datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc)
+
+
+def _next(opponent: str, home: bool, kickoff: str, *, estimado: bool = False) -> FixtureInfo:
+    return FixtureInfo(opponent, None, home, kickoff, 3, None, None, estimado=estimado)
+
+
+def _calendar(*, estimado: bool = False) -> dict[str, FixtureInfo]:
+    first, second = "2027-01-02T13:00:00+00:00", "2027-01-02T20:00:00+00:00"
+    return {
+        "rayo": _next("Atlético Madrid", True, first, estimado=estimado),
+        "atletico madrid": _next("Rayo Vallecano", False, first, estimado=estimado),
+        "espanyol": _next("Barcelona", True, second, estimado=estimado),
+        "barcelona": _next("Espanyol", False, second, estimado=estimado),
+    }
+
+
+def _quote(odds: str, line: str | None = None) -> dict:
+    return {"open": {"odds": "+100", "line": line}, "close": {"odds": odds, "line": line}}
+
+
+def _espn_event(home: str, away: str, date: str, *, line: str = "2.5", state: str = "pre") -> dict:
+    return {
+        "date": date,
+        "status": {"type": {"state": state}},
+        "competitions": [
+            {
+                "competitors": [
+                    {"homeAway": "home", "team": {"displayName": home}},
+                    {"homeAway": "away", "team": {"displayName": away}},
+                ],
+                "odds": [
+                    {
+                        "moneyline": {"home": _quote("+330"), "draw": _quote("EVEN"), "away": _quote("-135")},
+                        "total": {"over": _quote("-140", f"o{line}"), "under": _quote("+105", f"u{line}")},
+                    }
+                ],
+            }
+        ],
+    }
+
+
+ESPN_DAY = {
+    "events": [
+        _espn_event("Rayo Vallecano", "Atlético Madrid", "2027-01-02T13:00Z"),
+        _espn_event("Espanyol", "Barcelona", "2027-01-02T20:00Z", line="3.5"),
+    ]
+}
+
+
+class _FakeClient:
+    """Responde por trozo de URL y apunta lo pedido."""
+
+    def __init__(self, answers: dict[str, object]) -> None:
+        self.answers = answers
+        self.urls: list[str] = []
+        self.ttls: list[float] = []
+
+    def get_json(self, url: str, *, ttl: float, fresh: bool):
+        self.urls.append(url)
+        self.ttls.append(ttl)
+        for part, answer in self.answers.items():
+            if part in url:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer, False
+        raise ExternalHttpError("Recurso no encontrado.", status=404, code="not_found")
+
+
+def _load(monkeypatch: pytest.MonkeyPatch, client: _FakeClient, calendar: dict, now: datetime = BREAK_NOW):
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(scrapers, "datetime", _Clock)
+    monkeypatch.delenv("SPORTSGAMEODDS_API_KEY", raising=False)
+    return scrapers.load_laliga_match_odds(
+        client, fixtures_by_club=calendar, strengths={}, team_rolling={}, ttl=21600, fresh=False
+    )
+
+
+def _listing(*teams: tuple[str, str, str]) -> list[dict]:
+    return [
+        {
+            "fixtureId": f"id{n}",
+            "participant1Name": home,
+            "participant2Name": away,
+            "startTime": kickoff,
+            "statusId": 0,
+            "hasOdds": True,
+        }
+        for n, (home, away, kickoff) in enumerate(teams)
+    ]
+
+
+LISTING = _listing(
+    ("Rayo Vallecano", "Atletico Madrid", "2027-01-02T13:00:00.000Z"),
+    ("Espanyol Barcelona", "FC Barcelona", "2027-01-02T20:00:00.000Z"),
+    ("Elche CF", "Getafe CF", "2027-01-08T20:00:00.000Z"),
+)
+
+
+def test_the_window_starts_at_the_next_matchday_during_a_break() -> None:
+    url = oddspapi_fixtures_url(BREAK_NOW, first_kickoff=datetime(2027, 1, 2, 13, tzinfo=timezone.utc))
+    assert "from=2027-01-01&to=2027-01-11" in url
+    # Con la jornada encima no se retrocede.
+    near = oddspapi_fixtures_url(BREAK_NOW, first_kickoff=datetime(2026, 12, 23, 20, tzinfo=timezone.utc))
+    assert "from=2026-12-23&to=2027-01-02" in near
+
+
+def test_only_the_next_match_of_each_club_spends_quota(monkeypatch: pytest.MonkeyPatch) -> None:
+    odds = {"bookmakerOdds": {"pinnacle": _book(4.4, 3.9, 1.8)}}
+    client = _FakeClient({"/fixtures": LISTING, "/odds": odds})
+    index, status = _load(monkeypatch, client, _calendar())
+    assert set(index) == {"rayo|atletico madrid", "espanyol|barcelona"}
+    assert (status["ok"], status["error"], status["source"]) == (True, None, "oddspapi")
+    assert len(client.urls) == 3  # listado + 2 partidos; ni la J19 ni ESPN
+    assert client.ttls[1:] == [scrapers.ODDSPAPI_FAR_TTL] * 2
+
+
+def test_espn_covers_an_exhausted_quota(monkeypatch: pytest.MonkeyPatch) -> None:
+    limited = ExternalHttpError("429", status=429, code="rate_limited")
+    client = _FakeClient({"/fixtures": LISTING, "/odds": limited, "espn.com": ESPN_DAY})
+    index, status = _load(monkeypatch, client, _calendar())
+    assert set(index) == {"rayo|atletico madrid", "espanyol|barcelona"}
+    assert status["ok"] is True and status["source"] == "espn" and "respaldo espn" in status["error"]
+    assert sum("/v4/odds" in url for url in client.urls) == 1  # no insiste
+    row = index["rayo|atletico madrid"]
+    assert row["odds_1x2"] == pytest.approx((4.3, 2.0, 1.7407), abs=1e-3)
+    assert row["odds_ou25"] == pytest.approx((1.7143, 2.05), abs=1e-3)
+    assert isinstance(row["odds_1x2"], tuple) and row["kickoff"] == "2027-01-02T13:00:00+00:00"
+    assert index["espanyol|barcelona"]["odds_ou25"] is None  # línea 3,5
+
+
+def test_espn_fills_only_the_gaps(monkeypatch: pytest.MonkeyPatch) -> None:
+    odds = {"bookmakerOdds": {"pinnacle": _book(4.4, 3.9, 1.8)}}
+    client = _FakeClient({"/fixtures": LISTING[:1], "/odds": odds, "espn.com": ESPN_DAY})
+    index, status = _load(monkeypatch, client, _calendar())
+    assert index["rayo|atletico madrid"]["source"] == "oddspapi"
+    assert index["espanyol|barcelona"]["source"] == "espn"
+    assert status["source"] == "oddspapi+espn"
+
+
+def test_espn_searches_the_whole_weekend_when_the_kickoff_is_estimated() -> None:
+    matches = scrapers.upcoming_matches(_calendar(estimado=True), BREAK_NOW)
+    days = [url[-8:] for url in scrapers.espn_scoreboard_urls(matches.values(), BREAK_NOW)]
+    assert days == ["20270102", "20270103", "20270104", "20270105", "20270106"]
+
+
+def test_espn_ignores_finished_matches() -> None:
+    payload = {"events": [_espn_event("Rayo Vallecano", "Atlético Madrid", "2027-01-02T13:00Z", state="post")]}
+    assert scrapers.parse_espn_payload(payload, now=BREAK_NOW) == {}
+
+
+def test_simulated_odds_never_count_as_market() -> None:
+    from toolbox.own_intel import apply_own_intel
+
+    bundle = {"odds_1x2": (4.4, 3.9, 1.8), "odds_ou25": None, "odds_btts": None}
+    for source, has_market in (("simulated", False), ("espn", True)):
+        player = {"player_id": "1", "club": "Rayo Vallecano", "position": "DEF"}
+        apply_own_intel(
+            [player],
+            histories={},
+            fixtures_by_club=_calendar(),
+            match_odds={"rayo|atletico madrid": {**bundle, "source": source}},
+            now=BREAK_NOW,
+        )
+        assert (player["own_calendar"][0]["market_weight"] is not None) is has_market

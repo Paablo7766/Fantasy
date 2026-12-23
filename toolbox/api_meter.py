@@ -65,6 +65,7 @@ _SOURCE_LABELS: dict[str, str] = {
     "jornadaperfecta": "Jornada Perfecta",
     "predicted11": "Predicted11",
     "odds": "The Odds API",
+    "espn": "ESPN",
     "fotmob": "FotMob",
     "football_data": "football-data.co.uk",
 }
@@ -83,6 +84,7 @@ _HOST_RULES: tuple[tuple[str, str], ...] = (
     ("predicted11.com", "predicted11"),
     ("oddspapi.io", "odds"),
     ("sportsgameodds.com", "odds"),
+    ("espn.com", "espn"),
     ("fotmob.com", "fotmob"),
     ("football-data.co.uk", "football_data"),
 )
