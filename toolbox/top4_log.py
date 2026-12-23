@@ -106,15 +106,22 @@ def freeze_forecast(
         ],
     }
     own = conn is None
-    if own:
-        # Tras un despliegue lo local está vacío: antes de comparar, lo ya guardado fuera.
-        history_remote.pull(_db_path())
     db = conn or sqlite_db.connect(_db_path())
+    new = _parse(photo_at)
+
+    def saved_is_current() -> bool:
+        row = db.execute(f"select photo_at from {TABLE} where season = ? and jornada = ?", (season, jornada)).fetchone()
+        old = _parse(row[0]) if row else None
+        return old is not None and new is not None and new <= old
+
     try:
         db.execute(_SCHEMA)
-        previous = db.execute(f"select photo_at from {TABLE} where season = ? and jornada = ?", (season, jornada)).fetchone()
-        old, new = _parse(previous[0]) if previous else None, _parse(photo_at)
-        if previous is not None and old is not None and new is not None and new <= old:
+        current = saved_is_current()
+        if own and not current:
+            # Tras un despliegue lo local está vacío: antes de escribir, lo ya guardado fuera.
+            history_remote.pull(_db_path())
+            current = saved_is_current()
+        if current:
             return {"wrote": False, "reason": "ya hay una previsión de una foto igual o más nueva", "jornada": jornada}
         db.execute(
             f"""

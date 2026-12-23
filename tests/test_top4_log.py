@@ -131,6 +131,14 @@ class Remoto(unittest.TestCase):
         self.assertFalse(self.freeze("2026-11-12T10:00:00+00:00")["wrote"])
         self.assertEqual(self.remote_photos(), ["2026-11-12T11:00:00+00:00"])
 
+    def test_la_fusion_compara_horas_y_no_texto(self):
+        # 12:00+02:00 son las 10:00 UTC: más vieja que las 11:00Z aunque ordene después.
+        older, newer = {"photo_at": "2026-11-12T12:00:00+02:00", "stored_at": 9}, {"photo_at": "2026-11-12T11:00:00Z", "stored_at": 1}
+        self.assertTrue(history_remote._better("top4_forecasts", newer, older))
+        self.assertFalse(history_remote._better("top4_forecasts", older, newer))
+        # Las demás tablas siguen mandando por ``stored_at``.
+        self.assertTrue(history_remote._better("pre_lock_snapshots", older, newer))
+
     def test_con_la_lectura_caida_no_borra_y_gana_la_foto_nueva(self):
         self.disk("antes")
         self.freeze("2026-11-12T11:00:00+00:00")
