@@ -84,7 +84,7 @@ from toolbox.data_health import build_field_health
 from toolbox.matchday_auto import auto_track_from_board
 from toolbox.market_intel import decisions_from_board
 from toolbox.quant_valuation import build_quant_radar
-from toolbox.league_race import build_league_race, mode_from_squads, posture_from_squads
+from toolbox.league_race import build_league_race, mode_from_squads
 from toolbox.league_history import fit_rival_profiles_eb
 from toolbox.net import FantasyHttpError, LaligaClient, network_log_path, no_network
 from toolbox.net import (
@@ -1285,7 +1285,6 @@ def _patch_optimize_titularity(
     trends: dict[str, Any] | None,
     *,
     fresh: bool = False,
-    posture: Any = None,
 ) -> dict[str, Any]:
     """Corrige titularidad en el once ya calculado sin repetir el solver."""
     from toolbox.analyzer import ObjectiveWeights, candidates_from_squad
@@ -1294,7 +1293,7 @@ def _patch_optimize_titularity(
     refresh_squad_titularity_in_index(squad, indexed, fresh=fresh)
     roster = {
         candidate.player_id: candidate
-        for candidate in candidates_from_squad(squad, indexed, weights=ObjectiveWeights(), posture=posture)
+        for candidate in candidates_from_squad(squad, indexed, weights=ObjectiveWeights())
         if candidate.player_id
     }
     patched = dict(optimize)
@@ -1349,7 +1348,6 @@ def _enrich_board_optimize(
         return board
     existing = board.get("optimize") if isinstance(board.get("optimize"), dict) else None
     market = board.get("market") if isinstance(board.get("market"), dict) else None
-    posture = posture_from_squads(squads)
     enriched = dict(board)
     if fresh or existing is None or existing.get("ok") is False:
         store = ResponseCache()
@@ -1360,13 +1358,12 @@ def _enrich_board_optimize(
                 cache=store,
                 fresh=fresh,
                 market=market,
-                posture=posture,
             )
         finally:
             store.close()
         enriched["optimize"] = optimized
         return enriched
-    enriched["optimize"] = _patch_optimize_titularity(existing, squad, trends, fresh=fresh, posture=posture)
+    enriched["optimize"] = _patch_optimize_titularity(existing, squad, trends, fresh=fresh)
     return enriched
 
 
@@ -3786,7 +3783,7 @@ def api_squads(
 def api_league_race(
     league: str | None = Query(default=None),
 ) -> Any:
-    """Brecha, postura y proyección de rivales. Solo lectura."""
+    """Brecha y proyección de rivales. Solo lectura."""
     board = _board("league-race", league, tier="core")
     if isinstance(board, JSONResponse):
         return board
@@ -4449,9 +4446,7 @@ def _board_with_fresh_titularity(board: dict[str, Any]) -> dict[str, Any]:
     if squad is None:
         return board
     try:
-        patched = _patch_optimize_titularity(
-            optimize, squad, trends, fresh=False, posture=posture_from_squads(squads)
-        )
+        patched = _patch_optimize_titularity(optimize, squad, trends, fresh=False)
     except Exception:
         logger.exception("Titularidad del once para el plan")
         return board

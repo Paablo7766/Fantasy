@@ -7,7 +7,7 @@ probabilidad de quedar entre los 4 primeros de la jornada».
 * ``acciones``: cada fichaje del plan.
 * ``ventas``: cada venta posible (lo que pierde el once sin ese jugador).
 * ``plantilla_minima``: la regla que hay que cumplir antes de comprar para revender.
-* ``postura``: seguro si llegas por encima del corte, techo si llegas por debajo.
+* ``postura``: dónde llegas respecto al corte (informativo, no mueve el once).
 * ``blindaje``: a quién proteger primero según lo que baja la probabilidad si te lo quitan.
 """
 
@@ -28,8 +28,8 @@ P_TITULAR_TITULAR = 0.6
 LINEAS = ("POR", "DEF", "MC", "DEL")
 # Esqueleto mínimo del once por línea (el de 5-3-2 / 3-4-3 más ajustado).
 SLOTS_MINIMOS = {"POR": 1, "DEF": 3, "MC": 3, "DEL": 1}
-# Margen en puntos esperados (en desviaciones) para pasar de postura neutra a
-# una de las dos: dentro de ±0,25 σ del corte no se apuesta a ningún lado.
+# Margen en puntos esperados (en desviaciones): dentro de ±0,25 σ del corte se
+# da por «en el corte».
 MARGEN_POSTURA_SIGMA = 0.25
 # Compra que cuenta como titular a efectos de la plantilla mínima.
 MEJORA_TITULAR = 0.5
@@ -173,15 +173,15 @@ def escenarios_pujas(
 
 
 def postura(mu: float, cutoff: float, sigma: float) -> dict[str, Any]:
-    """Seguro por encima del corte, techo por debajo, equilibrado entre medias."""
+    """Sitúa el once esperado frente al corte del top 4. No cambia la alineación."""
     margen = MARGEN_POSTURA_SIGMA * sigma
     gap = mu - cutoff
     if gap > margen:
-        nombre, texto = "seguro", "Llegas por encima del corte: once de titulares seguros, capitán de suelo alto."
+        nombre, texto = "seguro", "Tu once llega por encima del corte estimado."
     elif gap < -margen:
-        nombre, texto = "techo", "Llegas por debajo del corte: jugadores de techo alto y capitán de remontada."
+        nombre, texto = "techo", "Tu once llega por debajo del corte estimado: lo que sube es sumar puntos esperados."
     else:
-        nombre, texto = "neutro", "Estás en el corte: equilibra suelo y techo."
+        nombre, texto = "neutro", "Tu once está en el corte estimado."
     return {"nombre": nombre, "texto": texto, "gap_xp": round(gap, 2), "margen_xp": round(margen, 2)}
 
 

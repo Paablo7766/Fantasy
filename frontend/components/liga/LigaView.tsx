@@ -23,9 +23,9 @@ import { Tile } from "./parts";
 type Tab = "clasificacion" | "jornadas" | "duelo" | "alertas";
 
 const MODE: Record<string, { label: string; color: string; text: string }> = {
-  ventaja: { label: "Vas por delante", color: TONE.green, text: "Tu once busca puntos seguros: titulares fijos antes que apuestas." },
-  remontada: { label: "Toca remontar", color: TONE.copper, text: "Tu once busca techo: jugadores capaces de dar muchos puntos aunque sean más arriesgados." },
-  neutro: { label: "Carrera igualada", color: TONE.blue, text: "Ni ventaja ni remontada: el once equilibra suelo y techo." },
+  ventaja: { label: "Vas por delante", color: TONE.green, text: "El once se elige por puntos esperados, vayas como vayas en la general." },
+  remontada: { label: "Lejos del líder", color: TONE.copper, text: "La distancia no cambia el once: se elige por puntos esperados, pensando en el top 4 de la jornada." },
+  neutro: { label: "Cerca del líder", color: TONE.blue, text: "El once se elige por puntos esperados, vayas como vayas en la general." },
 };
 
 /** «4 jornadas», «1 jornada»: las que de verdad suman el total. */

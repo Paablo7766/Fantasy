@@ -644,7 +644,7 @@ export function OnceTab({
         {safe?.nombre ? (
           <div className={bold ? "grid grid-cols-2 gap-3" : "grid"}>
             <CaptainCard title="Capitán seguro" pick={safe} photos={photos} accent="#fff" />
-            {bold ? <CaptainCard title="Capitán remontada" pick={bold} photos={photos} accent={TONE.copper} /> : null}
+            {bold ? <CaptainCard title="Capitán de techo" pick={bold} photos={photos} accent={TONE.copper} /> : null}
           </div>
         ) : null}
 
