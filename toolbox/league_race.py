@@ -2,7 +2,8 @@
 
 El motor de once optimiza contra el vacío. Aquí se añade el contexto que
 cambia la decisión: la brecha con el líder, el once esperado de cada rival,
-la postura (ventaja o remontada) y el valor de negación de un fichaje.
+la situación en la general (solo información: no mueve el once, que se elige
+por puntos esperados) y el valor de negación de un fichaje.
 
 No scrapea nada y no envía órdenes: solo ordena lo que ya está en ``squads``
 y ``trends``.
@@ -16,10 +17,6 @@ from typing import Any
 from toolbox.analyzer import (
     FORMATIONS,
     POSITIONS,
-    REMONTADA_POSTURE,
-    VENTAJA_POSTURE,
-    NEUTRAL_POSTURE,
-    RiskPosture,
     XI_SIZE,
     Candidate,
     candidates_from_squad,
@@ -28,40 +25,34 @@ from toolbox.analyzer import (
     projected_lineup_points,
 )
 
-# Una jornada normal mueve decenas de puntos. Por debajo de esta brecha no
-# se renuncia a nada: se juega "neutro" hasta que la distancia es de una
-# jornada completa.
+# Cortes para describir la distancia al líder. Son una etiqueta: el once no
+# cambia con ella. El objetivo es el top 4 de cada jornada, y cambiar puntos
+# esperados por techo no mostró mejora medida (J12–J17: +0,07 puntos por once
+# y jornada, IC95 de -0,52 a +0,82).
 REMODELADA_GAP = -20
 VENTAJA_GAP = 0
 
 MODE_COPY = {
     "ventaja": {
-        "label": "Modo ventaja",
-        "headline": "Protege lo que ya tienes",
-        "detail": "El once prioriza minutos y titularidad segura sobre picos altos.",
+        "label": "Vas líder",
+        "headline": "Vas en cabeza de la general",
+        "detail": "El once se elige por puntos esperados, vayas como vayas en la general.",
     },
     "remontada": {
-        "label": "Modo remontada",
-        "headline": "Necesitas techo, no suelo",
-        "detail": "El once paga el P90: delanteros con picos antes que rotación segura.",
+        "label": "Lejos del líder",
+        "headline": "El líder queda lejos",
+        "detail": "La distancia no cambia el once: se elige por puntos esperados, pensando en el top 4 de la jornada.",
     },
     "neutro": {
-        "label": "Modo ajustado",
-        "headline": "Peleas sin regalar nada",
-        "detail": "La brecha aún no obliga a elegir entre suelo y techo.",
+        "label": "Cerca del líder",
+        "headline": "El líder está a tiro",
+        "detail": "El once se elige por puntos esperados, vayas como vayas en la general.",
     },
     "sin_tabla": {
         "label": "Sin clasificación",
         "headline": "La liga no trae puntos todavía",
-        "detail": "Sin ranking ni puntos no se inventa la brecha: el motor va neutro.",
+        "detail": "Sin ranking ni puntos no se inventa la brecha.",
     },
-}
-
-POSTURES = {
-    "ventaja": VENTAJA_POSTURE,
-    "remontada": REMONTADA_POSTURE,
-    "neutro": NEUTRAL_POSTURE,
-    "sin_tabla": NEUTRAL_POSTURE,
 }
 
 
@@ -217,14 +208,8 @@ def _mode_for(gap: int | None) -> str:
     return "neutro"
 
 
-def posture_from_squads(squads: dict[str, Any] | None) -> RiskPosture:
-    """Postura del motor a partir de la tabla. Sin puntos, neutro."""
-    mode = mode_from_squads(squads)
-    return POSTURES.get(mode["name"], NEUTRAL_POSTURE)
-
-
 def mode_from_squads(squads: dict[str, Any] | None) -> dict[str, Any]:
-    """Brecha y postura usando solo ``squads`` (sin trends ni mercado)."""
+    """Brecha con el líder usando solo ``squads`` (sin trends ni mercado)."""
     document = squads if isinstance(squads, dict) else {}
     own = own_squad(document)
     own_points = _int(own.get("points")) if own else None
@@ -257,7 +242,7 @@ def build_league_race(
     *,
     market: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Brecha, tabla proyectada, postura y valor de negación."""
+    """Brecha, tabla proyectada y valor de negación."""
     document = squads if isinstance(squads, dict) else {}
     own = own_squad(document)
     indexed = index_trends(trends)

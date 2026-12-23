@@ -84,7 +84,7 @@ from toolbox.data_health import build_field_health
 from toolbox.matchday_auto import auto_track_from_board
 from toolbox.market_intel import decisions_from_board
 from toolbox.quant_valuation import build_quant_radar
-from toolbox.league_race import build_league_race, mode_from_squads, posture_from_squads
+from toolbox.league_race import build_league_race, mode_from_squads
 from toolbox.league_history import fit_rival_profiles_eb
 from toolbox.net import FantasyHttpError, LaligaClient, network_log_path, no_network
 from toolbox.net import (
@@ -1285,7 +1285,6 @@ def _patch_optimize_titularity(
     trends: dict[str, Any] | None,
     *,
     fresh: bool = False,
-    posture: Any = None,
 ) -> dict[str, Any]:
     """Corrige titularidad en el once ya calculado sin repetir el solver."""
     from toolbox.analyzer import ObjectiveWeights, candidates_from_squad
@@ -1294,7 +1293,7 @@ def _patch_optimize_titularity(
     refresh_squad_titularity_in_index(squad, indexed, fresh=fresh)
     roster = {
         candidate.player_id: candidate
-        for candidate in candidates_from_squad(squad, indexed, weights=ObjectiveWeights(), posture=posture)
+        for candidate in candidates_from_squad(squad, indexed, weights=ObjectiveWeights())
         if candidate.player_id
     }
     patched = dict(optimize)
@@ -1328,6 +1327,31 @@ def _patch_optimize_titularity(
     return patched
 
 
+def _resolver_once_con_postura(
+    optimize: dict[str, Any],
+    squads: dict[str, Any],
+    trends: dict[str, Any] | None,
+    market: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Un once guardado buscando techo o suelo se vuelve a resolver por xP.
+
+    Parchear la titularidad no cambia a quién eligió el solver.
+    """
+    posture = optimize.get("posture")
+    if not isinstance(posture, dict) or posture.get("name") not in {"ventaja", "remontada"}:
+        return optimize
+    store = ResponseCache()
+    try:
+        solved = optimize_from_documents(squads, trends, cache=store, market=market)
+    finally:
+        store.close()
+    if solved.get("ok") is False:
+        return optimize
+    if "saved_lineup" in optimize:
+        solved = {**solved, "saved_lineup": optimize["saved_lineup"]}
+    return solved
+
+
 def _enrich_board_optimize(
     board: dict[str, Any],
     league: str | None,
@@ -1349,7 +1373,6 @@ def _enrich_board_optimize(
         return board
     existing = board.get("optimize") if isinstance(board.get("optimize"), dict) else None
     market = board.get("market") if isinstance(board.get("market"), dict) else None
-    posture = posture_from_squads(squads)
     enriched = dict(board)
     if fresh or existing is None or existing.get("ok") is False:
         store = ResponseCache()
@@ -1360,13 +1383,13 @@ def _enrich_board_optimize(
                 cache=store,
                 fresh=fresh,
                 market=market,
-                posture=posture,
             )
         finally:
             store.close()
         enriched["optimize"] = optimized
         return enriched
-    enriched["optimize"] = _patch_optimize_titularity(existing, squad, trends, fresh=fresh, posture=posture)
+    existing = _resolver_once_con_postura(existing, squads, trends, market)
+    enriched["optimize"] = _patch_optimize_titularity(existing, squad, trends, fresh=fresh)
     return enriched
 
 
@@ -3786,7 +3809,7 @@ def api_squads(
 def api_league_race(
     league: str | None = Query(default=None),
 ) -> Any:
-    """Brecha, postura y proyección de rivales. Solo lectura."""
+    """Brecha y proyección de rivales. Solo lectura."""
     board = _board("league-race", league, tier="core")
     if isinstance(board, JSONResponse):
         return board
@@ -4434,8 +4457,8 @@ def _note_stamp() -> int:
 def _board_with_fresh_titularity(board: dict[str, Any]) -> dict[str, Any]:
     """El once del plan lleva la misma titularidad que ``/api/optimize``.
 
-    Sin red y sin recalcular el solver: solo corrige ``p_titular``/``jornada_ev``
-    con las tendencias de la foto. Antes el plan leía el once tal como se guardó,
+    Sin red: corrige ``p_titular``/``jornada_ev`` con las tendencias de la foto
+    (el solver solo se repite si el once se guardó con la antigua postura). Antes el plan leía el once tal como se guardó,
     y su suma de puntos podía quedar muy por debajo de la que muestra la pestaña Once.
     """
     optimize = board.get("optimize")
@@ -4449,9 +4472,9 @@ def _board_with_fresh_titularity(board: dict[str, Any]) -> dict[str, Any]:
     if squad is None:
         return board
     try:
-        patched = _patch_optimize_titularity(
-            optimize, squad, trends, fresh=False, posture=posture_from_squads(squads)
-        )
+        market = board.get("market") if isinstance(board.get("market"), dict) else None
+        optimize = _resolver_once_con_postura(optimize, squads, trends, market)
+        patched = _patch_optimize_titularity(optimize, squad, trends, fresh=False)
     except Exception:
         logger.exception("Titularidad del once para el plan")
         return board

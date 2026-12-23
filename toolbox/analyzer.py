@@ -90,6 +90,9 @@ class RiskPosture:
     ``ventaja`` protege el suelo (minutos y titularidad segura) y castiga la
     rotación. ``remontada`` paga el techo: el P90 de puntos pesa más que la
     media. ``neutro`` es el motor de siempre, sin inventar nada.
+
+    La app usa siempre ``neutro``: no hay mejora medida que justifique mover el
+    once según la clasificación.
     """
 
     name: str = "neutro"
