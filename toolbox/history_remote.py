@@ -22,6 +22,7 @@ import logging
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,9 @@ TABLES = (
     # perdía en cada despliegue y desde el 15-nov no se podía medir. ~165
     # filas al día, unos 5 kB comprimidos.
     "player_signal_log",
+    # Previsiones de top 4 de antes del cierre (``top4_log``): sin ellas no se
+    # puede medir el acierto y Render las perdía en cada despliegue.
+    "top4_forecasts",
 )
 # Ediciones congeladas: la primera guardada manda, nunca se reescribe.
 KEEP_FIRST = {"previa_snapshots"}
@@ -80,8 +84,21 @@ def _dump(conn: sqlite3.Connection) -> dict[str, Any]:
     return out
 
 
-def _better(remote: dict[str, Any], local: dict[str, Any]) -> bool:
+def _moment(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _better(table: str, remote: dict[str, Any], local: dict[str, Any]) -> bool:
     """¿La fila remota debe sustituir a la local con la misma clave?"""
+    # Previsión de top 4: manda la foto del tablero más nueva, no quién escribió último.
+    if table == "top4_forecasts":
+        theirs, ours = _moment(remote.get("photo_at")), _moment(local.get("photo_at"))
+        if theirs and ours and theirs != ours:
+            return theirs > ours
     if "actual_points" in remote:
         from toolbox.marcador import evaluacion_prematura
 
@@ -129,7 +146,7 @@ def merge_into(conn: sqlite3.Connection, dump: dict[str, Any]) -> int:
             remote = dict(zip(remote_cols, values))
             key = tuple(remote[k] for k in pk)
             current = local.get(key)
-            if current is not None and (table in KEEP_FIRST or not _better(remote, current)):
+            if current is not None and (table in KEEP_FIRST or not _better(table, remote, current)):
                 continue
             local[key] = {c: remote[c] for c in cols}
             rows.append([remote[c] for c in cols])
@@ -175,6 +192,12 @@ def pull(db: Path | None = None, *, force: bool = False) -> int:
         except Exception as exc:  # noqa: BLE001 — sin copia remota el informe sigue
             logger.warning("No se pudo traer el histórico de Supabase: %s", exc)
             return 0
+
+
+def push_background(db: Path | None = None) -> None:
+    """:func:`push` sin hacer esperar a la petición que lo pide. Nunca lanza."""
+    if snapshot_remote.enabled():
+        threading.Thread(target=push, args=(db,), name="history-push", daemon=True).start()
 
 
 def push(db: Path | None = None) -> bool:

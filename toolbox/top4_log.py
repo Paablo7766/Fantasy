@@ -6,7 +6,8 @@ haya llegado (manda la última foto del tablero); después no se toca. Cuando
 salen los premios de jornada, ``evaluar`` compara con los puntos reales.
 
 Es independiente de ``toolbox.pre_lock`` (que guarda cuotas, onces y señales):
-usa su propia tabla en el mismo sqlite y no lo importa.
+usa su propia tabla en el mismo sqlite y no lo importa. Esa tabla viaja a
+Supabase con ``toolbox.history_remote`` para sobrevivir a los despliegues.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from toolbox import sqlite_db
+from toolbox import history_remote, sqlite_db
 from toolbox.cache import cache_root
 from toolbox.top4 import TOP_N, build_top4
 
@@ -106,11 +107,21 @@ def freeze_forecast(
     }
     own = conn is None
     db = conn or sqlite_db.connect(_db_path())
+    new = _parse(photo_at)
+
+    def saved_is_current() -> bool:
+        row = db.execute(f"select photo_at from {TABLE} where season = ? and jornada = ?", (season, jornada)).fetchone()
+        old = _parse(row[0]) if row else None
+        return old is not None and new is not None and new <= old
+
     try:
         db.execute(_SCHEMA)
-        previous = db.execute(f"select photo_at from {TABLE} where season = ? and jornada = ?", (season, jornada)).fetchone()
-        old, new = _parse(previous[0]) if previous else None, _parse(photo_at)
-        if previous is not None and old is not None and new is not None and new <= old:
+        current = saved_is_current()
+        if own and not current:
+            # Tras un despliegue lo local está vacío: antes de escribir, lo ya guardado fuera.
+            history_remote.pull(_db_path())
+            current = saved_is_current()
+        if current:
             return {"wrote": False, "reason": "ya hay una previsión de una foto igual o más nueva", "jornada": jornada}
         db.execute(
             f"""
@@ -126,6 +137,8 @@ def freeze_forecast(
     finally:
         if own:
             db.close()
+    if own:
+        history_remote.push_background(_db_path())
     return {"wrote": True, "jornada": jornada, "managers": len(payload["managers"])}
 
 
@@ -146,6 +159,8 @@ def evaluar(
     calibración por tramos. Con pocas jornadas es solo orientativo.
     """
     own = conn is None
+    if own:
+        history_remote.pull(_db_path())
     db = conn or sqlite_db.connect(_db_path())
     try:
         db.execute(_SCHEMA)
