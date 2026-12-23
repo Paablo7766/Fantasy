@@ -66,6 +66,15 @@ class Xp2Tests(unittest.TestCase):
         # Con breakout, ser barato no resta nada frente a no saber el precio.
         self.assertGreaterEqual(resultado["suelo"], xp(sin_precio)["suelo"] - 1e-9)
 
+    def test_el_precio_mueve_como_mucho_tres_cuartos_de_punto(self) -> None:
+        # Con el doble de peso el xP inflaba a los caros (ablacion_xp_estrellas).
+        actas = [acta(j) for j in range(7, 12)]
+        neutro = xp(jugador("DEL", actas))["suelo"]
+        caro = xp(jugador("DEL", actas, market_value=250_000_000))["suelo"]
+        barato = xp(jugador("DEL", actas, market_value=500_000))["suelo"]
+        self.assertAlmostEqual(caro - neutro, 0.75, places=2)
+        self.assertAlmostEqual(neutro - barato, 0.75, places=2)
+
     def test_breakout_por_gol_no_cuenta(self) -> None:
         actas = [acta(10, suelo=3, goles=1, pts_gol=4), acta(11, suelo=3, goles=1, pts_gol=4)]
         self.assertFalse(xp(jugador("DEL", actas, market_value=600_000))["breakout"])
