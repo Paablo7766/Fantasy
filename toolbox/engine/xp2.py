@@ -64,8 +64,11 @@ K_ASIST = 8.0
 #: Puntos por cada punto de P(victoria) sobre la media (0,36): valoración y juego.
 BONO_VICTORIA = 3.0
 P_VICTORIA_MEDIA = 0.36
-#: Puntos por percentil de precio dentro del puesto (±1,5 en los extremos).
-PESO_PRECIO = 3.0
+#: Puntos por percentil de precio dentro del puesto (±0,75 en los extremos).
+#: Valía 3,0 e inflaba a los caros. Con 1,5, hacia delante en J10–J17, el MAE
+#: baja 0,033 [-0,054; -0,013] sin empeorar RMSE ni once (dic 2026,
+#: scripts/ablacion_xp_estrellas.py).
+PESO_PRECIO = 1.5
 #: Elasticidad de gol/asistencia a los goles esperados del equipo. El backtest
 #: no encontró señal fuera de muestra (0–0,5): el rival ya entra por P(victoria).
 ELASTICIDAD_ATAQUE = 0.25
