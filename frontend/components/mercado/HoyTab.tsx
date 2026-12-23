@@ -12,6 +12,7 @@ import { photoFor, type PhotoIndex } from "@/lib/core/photoIndex";
 import { errorMessage, playerName } from "@/lib/core/format";
 import { executableBid, marketAction, planBids, planTotals } from "@/lib/mercado/marketAction";
 import { Crest } from "@/components/ui/Crest";
+import { PartidoDato } from "@/components/ui/PartidoDato";
 import type { AlertaClausula, CatalogPlayer, JornadaClub, MarketDecision, PlanFichajes, TrendsPayload } from "@/lib/types";
 
 type Source = "liga" | "rival" | "todos";
@@ -64,6 +65,7 @@ function Tile({ player, photo, index, planBid, onOpen }: { player: MarketDecisio
           <span className="block w-full truncate text-center text-[11.5px] text-white/45">
             {[player.position, player.club].filter(Boolean).join(" · ")}
           </span>
+          <PartidoDato player={player} className="mt-1 max-w-full justify-center" />
           {heat ? (
             <span className="mt-1.5 inline-flex items-center rounded-full bg-amber-warn/15 px-2 py-0.5 text-[10.5px] font-semibold text-amber-warn">
               {heat}

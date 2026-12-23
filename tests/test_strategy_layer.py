@@ -27,7 +27,7 @@ from toolbox.engine.signing_plan import (
     factor_peaje,
     penalizacion_por_millon,
 )
-from toolbox.engine.strategy_layer import _collect, _days_to_kickoff, build_strategy
+from toolbox.engine.strategy_layer import _collect, _days_to_kickoff, _proximos_rivales, build_strategy
 
 
 def _jugador(player_id: str, position: str, jornada: float, **extra: object) -> dict:
@@ -997,6 +997,20 @@ class PrimaMercadoYEsqueletoTests(unittest.TestCase):
         self.assertTrue(conserva_esqueleto(owned, vendidos))
         self.assertFalse(any(str(player_id).startswith("DEF-") for player_id in vendidos))
         self.assertTrue(any(accion["tipo"] == "PUJA" and accion["player_id"] == "lateral" for accion in plan["acciones"]))
+
+
+class ProximosRivalesTests(unittest.TestCase):
+    def test_lleva_porteria_a_cero_y_goles_del_equipo(self) -> None:
+        celda = {"opponent": "Getafe", "is_home": True, "difficulty": "facil", "p_cs_for": 0.3412, "lambda_for": 2.174, "market_weight": 0.7}
+        fila = _proximos_rivales([celda])[0]
+        self.assertEqual((fila["porteria_cero"], fila["goles_equipo"], fila["con_cuotas"]), (0.3412, 2.17, True))
+
+    def test_sin_cuotas_lo_dice_y_sin_datos_no_inventa(self) -> None:
+        propia, ajena = _proximos_rivales(
+            [{"opponent": "Elche", "p_cs_for": 0.2, "lambda_for": 1.5, "market_weight": None}, {"opponent": "Betis", "p_cs_for": 7}]
+        )
+        self.assertIs(propia["con_cuotas"], False)
+        self.assertFalse({"porteria_cero", "goles_equipo", "con_cuotas"} & set(ajena))
 
 
 if __name__ == "__main__":

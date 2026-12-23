@@ -10,6 +10,7 @@ import { playerName, titularWord } from "@/lib/core/format";
 import { actionReason, executableBid, isVetoed, marketAction } from "@/lib/mercado/marketAction";
 import { statusBadgeLabel } from "@/components/ui/StatusBadge";
 import { Crest } from "@/components/ui/Crest";
+import { ceroTexto, golesTexto, origenPartido, proximoPartido } from "@/lib/core/partido";
 import type { MarketDecision, PujaTramo } from "@/lib/types";
 
 type Match = { opponent: string; home: boolean | null; difficulty: string | null };
@@ -404,6 +405,7 @@ export function PlayerCard({
     const cashAfter = cash !== null && shownBid !== null ? cash - shownBid : num(player.cash_after_eur);
     const bidLabel = sell ? "Puja si vendes a alguien" : action === "PUJAR" ? "Puja recomendada" : "Si decides pujar";
     const status = statusBadgeLabel(player.official_status || player.player_status);
+    const partido = proximoPartido(player);
     const overbidStatus = player.bid_plan?.overbid?.status;
     const improves = delta !== null && delta > 0 && Boolean(player.replaces?.name);
     const cap = ideal !== null && max !== null && max > ideal ? max : sell?.max ?? null;
@@ -532,6 +534,22 @@ export function PlayerCard({
         <Section title="Últimas jornadas" aside={average !== null ? `media ${dec(average)} pts` : undefined}>
           <FormBars weeks={weeks} average={average} />
         </Section>
+
+        {partido ? (
+          <Section title="Próximo partido" aside={origenPartido(partido)}>
+            <div className="grid grid-cols-3 items-start gap-x-4">
+              <div className="min-w-0">
+                <p className="truncate text-[11.5px] text-white/40">{partido.casa === null ? "Rival" : partido.casa ? "En casa" : "Fuera"}</p>
+                <p className="mt-1.5 flex items-center gap-1.5 text-[13.5px] font-medium leading-tight text-white">
+                  <Crest club={partido.rival} size={20} />
+                  <span className="truncate">{partido.rival}</span>
+                </p>
+              </div>
+              <Figure label="Portería a cero" value={ceroTexto(partido)} sub="de no encajar" />
+              <Figure label="Goles equipo" value={golesTexto(partido)} sub="esperados" />
+            </div>
+          </Section>
+        ) : null}
 
         {matches.length ? (
           <Section title="Próximos rivales">

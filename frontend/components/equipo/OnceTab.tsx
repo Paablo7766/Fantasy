@@ -7,6 +7,7 @@ import { signedPoints } from "@/lib/inicio/hoy";
 import { photoFor, type PhotoIndex } from "@/lib/core/photoIndex";
 import { statusBadgeLabel } from "@/components/ui/StatusBadge";
 import { Crest } from "@/components/ui/Crest";
+import { ceroTexto, esDefensivo, golesTexto, origenPartido, proximoPartido } from "@/lib/core/partido";
 import { PlanificadorAcceso } from "@/components/equipo/PlanificadorAcceso";
 import type { CapitanPick, Gap, OptimizePayload, PlanPayload, Player, SquadsPayload } from "@/lib/types";
 import {
@@ -267,6 +268,7 @@ function PlayerSheet({
   const lost = typeof player.tu_once_pierde_sin_el === "number" && player.tu_once_pierde_sin_el >= 0.05 ? player.tu_once_pierde_sin_el : null;
   const trend = parsePct(player.prevision_7d_pct);
   const matches = player.gap ? [] : nextMatches(player);
+  const partido = player.gap ? null : proximoPartido(player);
   return (
     <article className={`home-glass row-in p-4 ${className}`} aria-live="polite">
       <div className="flex items-center gap-3">
@@ -310,6 +312,12 @@ function PlayerSheet({
               hint={forecastHint(player.market_value, trend)}
             />
           </div>
+          {partido ? (
+            <div className="mt-3 grid grid-cols-2 gap-x-3 border-t border-white/[0.06] pt-3">
+              <Fact label="Portería a cero" value={ceroTexto(partido)} hint={`contra ${partido.rival}`} />
+              <Fact label="Goles de su equipo" value={golesTexto(partido)} hint={`esperados · ${origenPartido(partido)}`} />
+            </div>
+          ) : null}
           {matches.length ? (
             <div className="mt-3 border-t border-white/[0.06] pt-3">
               <p className="text-[11px] font-medium uppercase tracking-wide text-white/40">Próximos rivales</p>
@@ -351,6 +359,60 @@ function PlayerSheet({
         </>
       ) : null}
     </article>
+  );
+}
+
+const MATCH_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.25rem_3rem] items-center gap-x-3";
+
+/** El partido de cada jugador del once: resalta la cifra que cuenta para su puesto. */
+function MatchTable({ players }: { players: Player[] }) {
+  const rows = [...LINES]
+    .reverse()
+    .flatMap((line) => players.filter((player) => (player.position || "").toUpperCase() === line))
+    .flatMap((player) => {
+      const partido = proximoPartido(player);
+      return partido ? [{ player, partido }] : [];
+    });
+  if (!rows.length) return null;
+  const sinCuotas = rows.some((row) => !row.partido.conCuotas);
+  return (
+    <section aria-label="El partido de cada uno" className="flex flex-col gap-3">
+      <SectionHead title="El partido de cada uno" />
+      <div className="home-glass overflow-hidden px-4 py-2">
+        <div className={`${MATCH_GRID} py-2 text-[11.5px] text-white/40`} aria-hidden="true">
+          <span>Jugador</span>
+          <span>Rival</span>
+          <span className="text-right">A cero</span>
+          <span className="text-right">Goles</span>
+        </div>
+        <ul className="divide-y divide-white/[0.05]">
+          {rows.map(({ player, partido }) => {
+            const defiende = esDefensivo(player.position);
+            return (
+              <li key={idOf(player)} className={`${MATCH_GRID} py-2.5 text-[13.5px]`}>
+                <span className="truncate font-medium text-white">{lastName(playerName(player))}</span>
+                <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-white/60">
+                  <Crest club={partido.rival} size={16} />
+                  <span className="truncate">{partido.rival}</span>
+                </span>
+                <span className={`text-right tabular-nums ${defiende ? "font-semibold text-white" : "text-white/40"}`}>
+                  <span className="sr-only">Portería a cero: </span>
+                  {ceroTexto(partido)}
+                </span>
+                <span className={`text-right tabular-nums ${defiende ? "text-white/40" : "font-semibold text-white"}`}>
+                  <span className="sr-only">Goles esperados de su equipo: </span>
+                  {golesTexto(partido)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <p className="px-1 text-[12px] leading-relaxed text-white/45">
+        A cero: opción de que su equipo no encaje. Goles: los que se esperan de su equipo.
+        {sinCuotas ? " Donde aún no hay cuotas, es un cálculo propio provisional." : ""}
+      </p>
+    </section>
   );
 }
 
@@ -585,6 +647,8 @@ export function OnceTab({
             {bold ? <CaptainCard title="Capitán remontada" pick={bold} photos={photos} accent={TONE.copper} /> : null}
           </div>
         ) : null}
+
+        <MatchTable players={shown} />
 
         {model.bench.length ? (
           <section aria-label={REGLAMENTO.banquillo ? "Banquillo" : "Fuera del once"} className="flex flex-col gap-3">

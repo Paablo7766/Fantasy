@@ -7,6 +7,8 @@ import { statusBadgeLabel } from "@/components/ui/StatusBadge";
 import type { ActivityProfile, AuditoriaVenta, PlanPayload, RivalPlayer, SquadsPayload, VeredictoVenta } from "@/lib/types";
 import { MoveBars, SeasonWaterfall, ValueChart, type MoveRow, type ValuePoint, type WaterfallStep } from "@/components/equipo/CarteraCharts";
 import { Crest } from "@/components/ui/Crest";
+import { PartidoDato } from "@/components/ui/PartidoDato";
+import { ceroTexto, golesTexto, origenPartido, proximoPartido } from "@/lib/core/partido";
 import {
   Chevron,
   Empty,
@@ -488,6 +490,7 @@ function PlayerCard({
   const dayPct = dayMove !== null && value - dayMove > 0 ? (dayMove / (value - dayMove)) * 100 : null;
   const week = weekDelta(player);
   const weight = total > 0 ? (value / total) * 100 : null;
+  const partido = proximoPartido(player);
   const flags: { label: string; color: string }[] = [];
   if (audit?.oferta_activa?.comprador) flags.push({ label: "Con oferta", color: TONE.green });
   else if (audit?.en_mercado) flags.push({ label: "En venta", color: TONE.blue });
@@ -512,6 +515,7 @@ function PlayerCard({
                 </span>
               ))}
             </span>
+            <PartidoDato player={player} className="mt-1" />
           </span>
         </span>
 
@@ -616,6 +620,8 @@ function PlayerCard({
               value={`${points(player.own_expected_points)} xP`}
               hint={share !== null ? `Titular: ${titularWord(share)}` : undefined}
             />
+            {partido ? <Fact label="Portería a cero" value={ceroTexto(partido)} hint={`contra ${partido.rival}`} /> : null}
+            {partido ? <Fact label="Goles de su equipo" value={golesTexto(partido)} hint={`esperados · ${origenPartido(partido)}`} /> : null}
             <Fact
               label="Valor en 7 días"
               value={projected7d(player.market_value, trend) !== null ? money(projected7d(player.market_value, trend)) : trend !== null ? signedPct(trend) : "—"}

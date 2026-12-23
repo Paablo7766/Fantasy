@@ -3075,8 +3075,22 @@ def _consejos(
     return consejos
 
 
+def _datos_partido(celda: dict[str, Any]) -> dict[str, Any]:
+    """Portería a cero y goles esperados del club en ese partido. Solo para enseñarlos: el xP no los lee de aquí."""
+    datos: dict[str, Any] = {}
+    cero = _num(celda.get("p_cs_for"))
+    if cero is not None and 0 <= cero <= 1:
+        datos["porteria_cero"] = round(cero, 4)
+    goles = _num(celda.get("lambda_for"))
+    if goles is not None and goles >= 0:
+        datos["goles_equipo"] = round(goles, 2)
+    if datos:
+        datos["con_cuotas"] = (_num(celda.get("market_weight")) or 0) > 0
+    return datos
+
+
 def _proximos_rivales(calendario: Any) -> list[dict[str, Any]]:
-    """Rival, localía y dificultad de los próximos partidos; ``en`` = jornadas desde hoy (1 = la próxima)."""
+    """Rival, localía, dificultad y datos de los próximos partidos; ``en`` = jornadas desde hoy (1 = la próxima)."""
     if not isinstance(calendario, list):
         return []
     salida: list[dict[str, Any]] = []
@@ -3092,6 +3106,7 @@ def _proximos_rivales(calendario: Any) -> list[dict[str, Any]]:
                 "rival": rival.strip(),
                 "casa": casa if isinstance(casa, bool) else None,
                 "dificultad": dificultad if isinstance(dificultad, str) else None,
+                **_datos_partido(celda),
             }
         )
     return salida

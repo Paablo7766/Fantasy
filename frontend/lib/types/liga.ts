@@ -56,6 +56,7 @@ export type RivalPlayer = {
   af_price_delta?: number | null;
   p_titular?: number | null;
   prevision_7d_pct?: string | null;
+  proximos_rivales?: Player["proximos_rivales"];
   valor_en_7d?: number | null;
   tu_once_pierde_sin_el?: number | null;
   venta_forzada_rival?: boolean | null;

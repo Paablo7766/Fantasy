@@ -98,6 +98,9 @@ export type Player = {
     predicted_score?: string;
     recommendation_pct?: number;
     difficulty?: string;
+    lambda_for?: number | null;
+    p_cs_for?: number | null;
+    market_weight?: number | null;
   }> | null;
   af_form?: {
     recent_average?: number | null;
@@ -131,7 +134,18 @@ export type Player = {
   valor_justo?: number | null;
   xp_4_jornadas?: number | null;
   /** Próximos rivales (``en`` 1 = la próxima jornada). */
-  proximos_rivales?: Array<{ en: number; rival: string; casa: boolean | null; dificultad: string | null }> | null;
+  proximos_rivales?: Array<{
+    en: number;
+    rival: string;
+    casa: boolean | null;
+    dificultad: string | null;
+    /** Probabilidad (0-1) de que su equipo no encaje. */
+    porteria_cero?: number | null;
+    /** Goles esperados de su equipo en ese partido. */
+    goles_equipo?: number | null;
+    /** False: aún no hay cuotas y sale del cálculo propio. */
+    con_cuotas?: boolean | null;
+  }> | null;
   /** Puntos oficiales de las últimas jornadas, de la más antigua a la última. */
   week_points?: number[] | null;
   /** Valor diario guardado en local, del día más antiguo al más reciente. */
